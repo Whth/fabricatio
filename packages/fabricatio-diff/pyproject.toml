@@ -1,6 +1,6 @@
 [project]
 name = "fabricatio-diff"
-version = "0.4.1"
+version = "0.4.2"
 description = "Diff-based editing for LLM-driven text transformations: fuzzy line matching, hashline anchors, and LLM-generated diffs."
 readme = "README.md"
 license = "MIT"
