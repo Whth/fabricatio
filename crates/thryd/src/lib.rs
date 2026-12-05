@@ -123,9 +123,12 @@
 //!
 //! # Rate Limiting
 //!
-//! Thryd uses a sliding window algorithm for rate limiting. The constants `BUCKET_COUNT`
-//! and `BUCKETS_WINDOW_S` in the [`constants`] module control the granularity of rate limit
-//! tracking.
+//! Thryd enforces RPM and TPM quotas over a 60-second sliding window with
+//! 1-second buckets. Route admission ([`deployment::Deployment::acquire`] and the
+//! Router's group admission) checks both quotas and records the request in one
+//! atomic step, sleeping until capacity is available. A full cache hit makes no
+//! provider call, so it skips admission entirely. Requests that can never fit a
+//! configured quota fail with [`ThrydError::QuotaUnsatisfiable`].
 
 // Public modules
 pub mod cache;
@@ -205,5 +208,6 @@ pub use route::*;
 ///
 /// Re-exports:
 /// - [`UsageTracker`] - Token usage and quota tracker
+/// - [`Admission`] - Result of an atomic quota admission attempt
 /// - [`count_token`] - Count tokens with cache lookup
-pub use tracker::{UsageTracker, count_token};
+pub use tracker::{Admission, UsageTracker, count_token};

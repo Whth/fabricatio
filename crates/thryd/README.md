@@ -28,14 +28,14 @@ Add Thryd to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-thryd = "0.2"
+thryd = "0.10"
 ```
 
 Or with specific features:
 
 ```toml
 [dependencies]
-thryd = { version = "0.2", features = ["pyo3"] }
+thryd = { version = "0.10", features = ["pyo3"] }
 ```
 
 ### Feature Flags
@@ -47,7 +47,7 @@ thryd = { version = "0.2", features = ["pyo3"] }
 
 ```toml
 [dependencies]
-thryd = { version = "0.8", features = ["jev"] }
+thryd = { version = "0.10", features = ["jev"] }
 ```
 
 ## Quick Start
@@ -270,12 +270,21 @@ impl Provider for CustomProvider {
 
 ### Rate Limiting Configuration
 
-Thryd uses a sliding window algorithm for rate limiting with configurable parameters:
+Thryd enforces RPM (requests per minute) and TPM (tokens per minute) quotas over a
+60-second sliding window:
 
-- **BUCKET_COUNT**: Number of time buckets (default: 60)
-- **BUCKETS_WINDOW_S**: Window size in seconds (default: 60)
-
-These can be adjusted in `constants.rs` for fine-grained control.
+- **Admission is atomic**: checking both quotas and recording the request happen in
+  one tracker lock, so concurrent callers cannot overrun the limit.
+- **The router blocks** until a deployment admits the request, and retries take an
+  extra RPM slot each.
+- **Cache hits skip admission**: a response served from cache makes no provider
+  call, so it neither waits for quota nor consumes it.
+- **TPM is reconciled** with the provider-reported total after the response; only
+  positive differences are added, so quota is never under-counted.
+- **Unsatisfiable quotas fail fast** with `QuotaUnsatisfiable` (for example, a
+  request larger than the TPM quota) instead of waiting forever.
+- **`BUCKET_COUNT`** (default: 60) sets the number of 1-second buckets; the window
+  is `MINUTE_MS` in `constants.rs`.
 
 ## Performance
 

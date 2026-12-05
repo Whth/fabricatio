@@ -122,6 +122,25 @@ pub trait ModelTypeTag {
 
     fn cache_key(request: &Self::Request) -> CacheKey;
 
+    /// Try to serve `request` entirely from the persistent cache.
+    ///
+    /// Returns `None` when the cache is missing the request (or any item of a
+    /// batch). This is a read-only pre-flight check used before admitting a
+    /// request against the rate limit: a full hit makes no provider call, so it
+    /// must neither wait for quota nor consume it.
+    fn cache_lookup(cache: &PersistentCache, request: &Self::Request) -> Option<Self::Response> {
+        match Self::cache_key(request) {
+            CacheKey::Single(k) => cache.get_de(&k),
+            CacheKey::Batch(keys) => {
+                let vals = keys
+                    .iter()
+                    .map(|k| cache.get_de::<Self::CacheVal>(k))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(Self::recover_batch_request(vals))
+            }
+        }
+    }
+
     /// Whether a successful response is safe to persist in the cache.
     ///
     /// Default: cache everything. Override for response types where an
@@ -167,12 +186,12 @@ pub trait ModelTypeTag {
         deployment: Arc<Deployment<Self::Model>>,
         request: Self::Request,
         policy: CachePolicy,
-    ) -> Result<Self::Response> {
+    ) -> Result<(Self::Response, bool)> {
         if let Some(val) = cache
             .get_de::<Self::Response>(key)
             .inspect(|_val| tracing::trace!("Cache hit for: {key}"))
         {
-            Ok(val)
+            Ok((val, false))
         } else {
             let res = Self::execute_request(deployment, request.clone()).await;
             if let Ok(val) = res.as_ref() {
@@ -184,7 +203,7 @@ pub trait ModelTypeTag {
                     cache.set_ser(key, val)?;
                 }
             };
-            res
+            res.map(|val| (val, true))
         }
     }
 
@@ -199,7 +218,7 @@ pub trait ModelTypeTag {
         deployment: Arc<Deployment<Self::Model>>,
         request: Self::Request,
         policy: CachePolicy,
-    ) -> Result<Self::Response> {
+    ) -> Result<(Self::Response, bool)> {
         let indexed_vals = keys
             .iter()
             .enumerate()
@@ -211,7 +230,7 @@ pub trait ModelTypeTag {
 
         if missed.is_empty() {
             let cached_vals = hits.into_iter().map(|(_, val)| val.unwrap()).collect();
-            return Ok(Self::recover_batch_request(cached_vals));
+            return Ok((Self::recover_batch_request(cached_vals), false));
         }
 
         let missed_indices = missed.iter().map(|(i, _)| i).collect::<Vec<_>>();
@@ -238,11 +257,14 @@ pub trait ModelTypeTag {
             .collect::<Vec<_>>();
         total_vals.extend(hits.into_iter().map(|(i, val)| (val.unwrap(), i)));
         total_vals.sort_by_key(|(_, i)| *i);
-        Ok(Self::recover_batch_request(
-            total_vals
-                .into_iter()
-                .map(|(val, _)| val)
-                .collect::<Vec<_>>(),
+        Ok((
+            Self::recover_batch_request(
+                total_vals
+                    .into_iter()
+                    .map(|(val, _)| val)
+                    .collect::<Vec<_>>(),
+            ),
+            true,
         ))
     }
 
@@ -256,7 +278,7 @@ pub trait ModelTypeTag {
         deployment: Arc<Deployment<Self::Model>>,
         request: Self::Request,
         policy: CachePolicy,
-    ) -> Result<Self::Response> {
+    ) -> Result<(Self::Response, bool)> {
         if let Some(cache) = cache {
             let key = Self::cache_key(&request);
             match &key {
@@ -268,8 +290,9 @@ pub trait ModelTypeTag {
                 }
             }
         } else {
-            let fut = Self::execute_request(deployment, request);
-            fut.await
+            Self::execute_request(deployment, request)
+                .await
+                .map(|response| (response, true))
         }
     }
 
@@ -460,10 +483,10 @@ impl ModelTypeTag for EvaluationTag {
         deployment: Arc<Deployment<Self::Model>>,
         request: Self::Request,
         policy: CachePolicy,
-    ) -> Result<Self::Response> {
+    ) -> Result<(Self::Response, bool)> {
         if let Some(cached) = cache.get_de::<CachedEvaluation>(key) {
             tracing::trace!("Cache hit for: {key}");
-            return cached.into_response();
+            return cached.into_response().map(|response| (response, false));
         }
 
         let response = Self::execute_request(deployment, request).await;
@@ -477,7 +500,18 @@ impl ModelTypeTag for EvaluationTag {
             Ok(response) => cache.set_ser(key, &CachedEvaluation::from_response(response)?)?,
             Err(_) => {}
         }
-        response
+        response.map(|response| (response, true))
+    }
+
+    /// Evaluation payloads travel through the cache as [`CachedEvaluation`], so the
+    /// generic full-hit lookup cannot decode them; mirror the override here.
+    fn cache_lookup(cache: &PersistentCache, request: &Self::Request) -> Option<Self::Response> {
+        let CacheKey::Single(key) = Self::cache_key(request) else {
+            return None;
+        };
+        cache
+            .get_de::<CachedEvaluation>(&key)
+            .and_then(|cached| cached.into_response().ok())
     }
 
     async fn execute_request(

@@ -14,15 +14,20 @@ use cached::cached;
 use http::header::{AUTHORIZATION, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::LazyLock;
+use std::time::Instant;
 
-/// Timestamp type representing milliseconds since Unix epoch.
+/// Timestamp type representing milliseconds since a monotonic process epoch.
 ///
 /// Used throughout the crate for sliding window rate limit calculations.
-/// The timestamp is in milliseconds to provide fine-grained time tracking.
+/// A monotonic clock keeps quota windows stable across wall-clock changes
+/// (NTP jumps, manual time changes); the value only needs to move forward.
 pub type TimeStamp = u128;
 
-/// Returns the current timestamp in milliseconds since Unix epoch.
+/// Process-wide monotonic reference point for [`current_timestamp`].
+static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Returns the current monotonic timestamp in milliseconds.
 ///
 /// Used for tracking usage in sliding window buckets for RPM/TPM quota management.
 ///
@@ -30,10 +35,7 @@ pub type TimeStamp = u128;
 ///
 /// See [`crate::tracker`] for how timestamps are used in rate limiting.
 pub(crate) fn current_timestamp() -> TimeStamp {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("Time went backwards")
-        .as_millis()
+    EPOCH.elapsed().as_millis()
 }
 /// Parse a deployment identifier into provider and model names.
 ///

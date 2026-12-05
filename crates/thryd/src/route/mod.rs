@@ -75,13 +75,15 @@ pub use tag::{CacheKey, CompletionTag, EmbeddingTag, ModelTypeTag, RerankerTag};
 
 use crate::deployment::Deployment;
 use crate::provider::Provider;
-use crate::tracker::Quota;
+use crate::tracker::{Admission, Quota};
 use crate::utils::analyze_identifier;
 use crate::{PersistentCache, Result, ThrydError};
 use dashmap::DashMap;
 use dashmap::mapref::one::Ref;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::time::{Duration, sleep};
 use tracing::*;
 
 use retry::retry_on_transient;
@@ -430,56 +432,64 @@ impl<Tag: ModelTypeTag> Router<Tag> {
             .ok_or_else(|| ThrydError::Router(format!("Group with name `{}` is not added.", group)))
     }
 
-    /// Wait for any available deployment in the group.
+    /// Wait for and atomically admit a request on any deployment in the group.
     ///
-    /// Implements the **least-loaded-first** routing strategy:
-    /// - Finds deployments with zero cooldown time (immediately available)
-    /// - Falls back to the deployment with minimum projected wait time
+    /// Walks the group every round, offering the request to each deployment's
+    /// tracker. The first deployment with capacity records the request and wins;
+    /// if none has capacity, sleeps for the shortest projected wait and retries.
+    /// A request is counted exactly once because admission records it inside the
+    /// same lock that grants it.
     ///
     /// # Arguments
     /// * `group` - Name of the group to route to
-    /// * `token_count` - Token count for TPM calculation
+    /// * `input_tokens` - Estimated prompt tokens for TPM accounting
     ///
     /// # Returns
-    /// * `Ok(DeploymentEntry)` - The selected deployment
-    /// * `Err(ThrydError::Router)` - If no deployments exist in the group
-    async fn wait_for_any(
+    /// * `Ok(DeploymentEntry)` - The deployment that admitted the request
+    /// * `Err(ThrydError::Router)` - If the group has no deployments
+    /// * `Err(ThrydError::QuotaUnsatisfiable)` - If no deployment can ever fit it
+    async fn acquire_for(
         &self,
         group: RouteGroupName,
-        token_count: u64,
+        input_tokens: u64,
     ) -> Result<DeploymentEntry<Tag::Model>> {
-        let mut min_wait_time = u64::MAX;
-        let mut d_ref: Option<DeploymentEntry<Tag::Model>> = None;
-
-        let g = self.get_group(group.clone())?;
-        let group_size = g.value().len();
-        debug!("Routing group `{group}` ({group_size} deployments)");
-
-        for d in g.value() {
-            let wait_time = d.min_cooldown_time(token_count).await;
-            trace!("  `{}` cooldown: {wait_time}ms", d.identifier());
-            if wait_time == 0 {
-                debug!("  Selected `{}` (immediately available)", d.identifier());
-                d_ref = Some(d.clone());
-                break;
-            } else if wait_time < min_wait_time {
-                min_wait_time = wait_time;
-                d_ref = Some(d.clone());
+        loop {
+            // Clone out of the DashMap shard: its guard must not live across the
+            // tracker locks or the sleep below.
+            let deployments = {
+                let g = self.get_group(group.clone())?;
+                g.value().to_vec()
+            };
+            if deployments.is_empty() {
+                return Err(ThrydError::Router(format!(
+                    "No deployment available for group `{group}`"
+                )));
             }
-        }
 
-        if let Some(d) = &d_ref
-            && min_wait_time != u64::MAX
-        {
-            debug!(
-                "  Selected `{}` (least wait: {min_wait_time}ms)",
-                d.identifier()
-            );
-        }
+            let mut min_wait = u64::MAX;
+            for d in &deployments {
+                match d.try_acquire(input_tokens).await {
+                    Admission::Acquired => {
+                        debug!("  Selected `{}` (admitted)", d.identifier());
+                        return Ok(d.clone());
+                    }
+                    Admission::Wait { millis } => {
+                        trace!("  `{}` cooldown: {millis}ms", d.identifier());
+                        min_wait = min_wait.min(millis);
+                    }
+                    Admission::Impossible => {}
+                }
+            }
 
-        d_ref.ok_or_else(|| {
-            ThrydError::Router(format!("No deployment available for group `{}`", group))
-        })
+            if min_wait == u64::MAX {
+                return Err(ThrydError::QuotaUnsatisfiable {
+                    request_tokens: input_tokens,
+                });
+            }
+
+            debug!("All deployments in `{group}` rate-limited; sleeping {min_wait}ms");
+            sleep(Duration::from_millis(min_wait)).await;
+        }
     }
 
     /// Create a deployment for a model from a provider.
@@ -536,20 +546,34 @@ impl<Tag: ModelTypeTag> Router<Tag> {
         policy: CachePolicy,
     ) -> Result<Tag::Response> {
         debug!("Invoke (no-cache read) → group `{send_to}`");
-        let d = self
-            .wait_for_any(send_to, Tag::cont_tokens(&request))
-            .await?;
+        let estimated = Tag::cont_tokens(&request);
+        let d = self.acquire_for(send_to, estimated).await?;
         debug!("Executing request on `{}`", d.identifier());
         let key = Tag::cache_key(&request);
         let rc = self.retry.read().unwrap().clone();
         let res = if let Some(rc) = rc {
             let d2 = d.clone();
             let r2 = request.clone();
-            retry_on_transient(&rc, || Tag::execute_request(d2.clone(), r2.clone())).await?
+            let attempts = Arc::new(AtomicUsize::new(0));
+            retry_on_transient(&rc, || {
+                let d = d2.clone();
+                let r = r2.clone();
+                let attempts = Arc::clone(&attempts);
+                async move {
+                    // The first attempt's RPM slot was taken by `acquire_for`;
+                    // each retry is another real request and must take its own.
+                    if attempts.fetch_add(1, Ordering::Relaxed) > 0 {
+                        d.acquire_rpm().await?;
+                    }
+                    Tag::execute_request(d, r).await
+                }
+            })
+            .await?
         } else {
             Tag::execute_request(d.clone(), request).await?
         };
-        d.record_usage(Tag::total_response_tokens(&res)).await;
+        d.record_usage(estimated, Tag::total_response_tokens(&res))
+            .await;
         if let Some(cache) = &self.cache {
             if policy.no_store {
                 debug!("no_store is set; not caching: {key}");
@@ -614,26 +638,45 @@ impl<Tag: ModelTypeTag + Send> Router<Tag> {
         policy: CachePolicy,
     ) -> Result<Tag::Response> {
         debug!("Invoke (cached) → group `{send_to}`");
-        let d = self
-            .wait_for_any(send_to, Tag::cont_tokens(&request))
-            .await?;
+        // A full cache hit makes no provider call: it must not wait for quota or
+        // consume any. Check before admitting so a hot cache stays unbounded.
+        if let Some(cache) = &self.cache
+            && let Some(hit) = Tag::cache_lookup(cache, &request)
+        {
+            debug!("Full cache hit; quota not consumed");
+            return Ok(hit);
+        }
+
+        let estimated = Tag::cont_tokens(&request);
+        let d = self.acquire_for(send_to, estimated).await?;
         debug!("Resolving cache for `{}`", d.identifier());
         let rc = self.retry.read().unwrap().clone();
-        let res = if let Some(rc) = rc {
+        let resolved = if let Some(rc) = rc {
             let cache = &self.cache;
             let d2 = d.clone();
             let r2 = request.clone();
+            let attempts = Arc::new(AtomicUsize::new(0));
             retry_on_transient(&rc, || {
-                Tag::cache_resolve(cache, d2.clone(), r2.clone(), policy)
+                let d = d2.clone();
+                let r = r2.clone();
+                let attempts = Arc::clone(&attempts);
+                async move {
+                    if attempts.fetch_add(1, Ordering::Relaxed) > 0 {
+                        d.acquire_rpm().await?;
+                    }
+                    Tag::cache_resolve(cache, d, r, policy).await
+                }
             })
             .await
         } else {
             Tag::cache_resolve(&self.cache, d.clone(), request, policy).await
         };
-        if let Ok(r) = res.as_ref() {
-            d.record_usage(Tag::total_response_tokens(r)).await;
+        let (response, executed) = resolved?;
+        if executed {
+            d.record_usage(estimated, Tag::total_response_tokens(&response))
+                .await;
         }
-        res
+        Ok(response)
     }
 }
 

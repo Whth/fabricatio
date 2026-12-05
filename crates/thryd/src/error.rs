@@ -127,6 +127,14 @@ pub enum ThrydError {
     #[error("Rate limit exceeded. Try again in {wait_time_ms}ms")]
     RateLimitExceeded { wait_time_ms: u64 },
 
+    /// The request can never fit the configured local quota, so waiting is futile.
+    ///
+    /// Raised when the request's token count exceeds the TPM quota, or when the
+    /// RPM quota is zero. Distinct from [`Self::RateLimitExceeded`], which an
+    /// upstream provider raises and where waiting does help.
+    #[error("A request of {request_tokens} tokens can never fit the configured quota")]
+    QuotaUnsatisfiable { request_tokens: u64 },
+
     /// Wraps external HTTP request errors.
     #[error("HTTP request failed: {0}")]
     Reqwest(#[from] ReqwestError),

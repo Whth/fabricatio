@@ -28,14 +28,49 @@
 use crate::model::{CompletionModel, CompletionRequest, EmbeddingModel, EmbeddingRequest, Model};
 #[cfg(feature = "jev")]
 use crate::model::{EvaluationModel, EvaluationRequest, EvaluationResponse};
-use crate::tracker::count_token;
+use crate::tracker::{Admission, count_token};
 use crate::{
     CompletionResponse, EmbeddingResponse, RankingResponse, RerankerModel, RerankerRequest, Result,
-    UsageTracker,
+    ThrydError, UsageTracker,
 };
 use tokio::sync::Mutex;
 use tokio::time::{Duration, sleep};
 use tracing::{debug, trace};
+
+/// Runs the blocking admission loop shared by all `Deployment` acquire methods.
+///
+/// `$admit` is evaluated while the tracker lock is held, so the check and the
+/// recording it performs stay atomic. The sleep happens after the guard drops,
+/// letting other callers reach the tracker while this one waits.
+///
+/// `$request_tokens` is reported by [`ThrydError::QuotaUnsatisfiable`] and
+/// `$note` labels the debug line.
+macro_rules! acquire_loop {
+    ($self:ident, $request_tokens:expr, $note:literal, $method:ident $args:tt) => {
+        let Some(tracker) = &$self.usage_tracker else {
+            return Ok(());
+        };
+        loop {
+            let admission = { tracker.lock().await.$method $args };
+            match admission {
+                Admission::Acquired => return Ok(()),
+                Admission::Impossible => {
+                    return Err(ThrydError::QuotaUnsatisfiable {
+                        request_tokens: $request_tokens,
+                    });
+                }
+                Admission::Wait { millis } => {
+                    debug!(
+                        "`{}` {}, sleeping {millis}ms",
+                        $self.model.identifier(),
+                        $note
+                    );
+                    sleep(Duration::from_millis(millis)).await;
+                }
+            }
+        }
+    };
+}
 
 /// A deployment wrapper that adds usage tracking and rate limiting to a model.
 ///
@@ -170,88 +205,80 @@ impl<M: ?Sized + Model> Deployment<M> {
         }
     }
 
-    /// Record token usage for rate limiting.
+    /// Atomically checks the quotas and records the request when it fits.
     ///
-    /// Called by the Router after a successful request to update the sliding
-    /// window tracker with actual (or estimated) token consumption.
-    pub async fn record_usage(&self, tokens: u64) {
-        if let Some(tracker) = &self.usage_tracker {
-            tracker.lock().await.add_request(tokens);
+    /// Returns [`Admission::Wait`] without recording when capacity is not yet
+    /// available, and [`Admission::Impossible`] when waiting cannot help.
+    pub async fn try_acquire(&self, input_tokens: u64) -> Admission {
+        match &self.usage_tracker {
+            Some(tracker) => tracker.lock().await.try_acquire(input_tokens),
+            None => Admission::Acquired,
         }
     }
 
-    /// Blocks until capacity is available for the given input.
+    /// Blocks until this deployment admits one request of `input_tokens`.
     ///
-    /// If no rate limits are configured, this returns immediately. Otherwise,
-    /// it calculates the token count of the input and waits until both RPM and TPM
-    /// quotas have capacity for a request of that size.
+    /// Admission is atomic: the RPM slot and the estimated TPM tokens are
+    /// recorded together, so concurrent callers cannot all pass the check and
+    /// then overrun the quota. Sleeps outside the tracker lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThrydError::QuotaUnsatisfiable`] when the request can never fit
+    /// the configured quota (for example its tokens exceed TPM, or RPM is zero).
+    pub async fn acquire(&self, input_tokens: u64) -> Result<()> {
+        acquire_loop!(
+            self,
+            input_tokens,
+            "rate-limited",
+            try_acquire(input_tokens)
+        );
+    }
+
+    /// Blocks until this deployment admits one more RPM slot.
+    ///
+    /// Used for retries, whose input tokens were already reserved by the first
+    /// attempt but which are still real requests against the RPM quota.
+    pub async fn acquire_rpm(&self) -> Result<()> {
+        acquire_loop!(self, 1, "RPM-limited on retry", try_acquire_rpm());
+    }
+
+    /// Reconciles the TPM estimate reserved at admission with the provider-reported
+    /// total for the response.
+    ///
+    /// Only a positive difference is added; a provider reporting less than the
+    /// estimate does not refund quota.
+    pub async fn record_usage(&self, estimated_tokens: u64, actual_tokens: u64) {
+        if let Some(tracker) = &self.usage_tracker {
+            tracker
+                .lock()
+                .await
+                .reconcile(estimated_tokens, actual_tokens);
+        }
+    }
+
+    /// Acquires capacity for the given input and returns `&self`.
+    ///
+    /// If no rate limits are configured, this returns immediately. Otherwise it
+    /// counts the input tokens and waits until both RPM and TPM admit a request
+    /// of that size. The admission is recorded, so the caller must dispatch.
     ///
     /// # Arguments
     ///
     /// * `input_text` - The text to calculate token count for TPM tracking
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(&self)` when capacity is available, or an error if the
-    /// operation fails while waiting.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// // Wait up to capacity before making a request
-    /// deployment.wait_capacity_for("Hello, world!".to_string()).await?;
-    /// let response = deployment.completion(request).await?;
-    /// ```
     pub async fn wait_capacity_for(&self, input_text: String) -> Result<&Self> {
-        if let Some(tracker) = &self.usage_tracker {
-            let need = count_token(input_text);
-            let mut waited_total = 0u64;
-            while let time = tracker.lock().await.need_wait_for(need)
-                && time > 0
-            {
-                waited_total += time;
-                debug!(
-                    "`{}` rate-limited, sleeping {time}ms (cumulative {waited_total}ms)",
-                    self.model.identifier()
-                );
-                sleep(Duration::from_millis(time)).await;
-            }
-            if waited_total > 0 {
-                debug!(
-                    "`{}` capacity available after {waited_total}ms",
-                    self.model.identifier()
-                );
-            }
-            Ok(self)
-        } else {
-            Ok(self)
-        }
+        self.acquire(count_token(input_text)).await?;
+        Ok(self)
     }
 
     /// Calculates the minimum cooldown time needed before a request can proceed.
     ///
-    /// This is useful for pre-flight checks without actually blocking. Returns
-    /// the minimum milliseconds to wait before the rate limit tracker would
-    /// accept a new request of the given input size.
-    ///
-    /// # Arguments
-    ///
-    /// * `input_text` - The text to calculate token count for TPM tracking
+    /// This is a read-only pre-flight check: nothing is recorded.
     ///
     /// # Returns
     ///
-    /// Milliseconds to wait. Returns `0` if no rate limits are configured
-    /// or if capacity is immediately available.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// let wait_time = deployment.min_cooldown_time(prompt.clone()).await;
-    /// if wait_time > 0 {
-    ///     println!("Rate limit hit. Wait {}ms", wait_time);
-    ///     sleep(Duration::from_millis(wait_time)).await;
-    /// }
-    /// ```
+    /// Milliseconds to wait; `0` if no rate limits are configured or capacity is
+    /// immediately available; `u64::MAX` if the request can never fit.
     pub async fn min_cooldown_time(&self, token_count: u64) -> u64 {
         if let Some(tracker) = &self.usage_tracker {
             let wait = tracker.lock().await.need_wait_for(token_count);
