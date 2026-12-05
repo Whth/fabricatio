@@ -1,6 +1,6 @@
 [project]
 name = "fabricatio-anki"
-version = "0.2.18"
+version = "0.2.19"
 description = "LLM-powered Anki flashcard deck generation and compilation for Fabricatio."
 readme = "README.md"
 authors = [
