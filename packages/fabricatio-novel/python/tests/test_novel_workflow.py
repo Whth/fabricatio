@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from _support import SCENE_PROSE, card
 from fabricatio_character.models.character import CharacterSpan
-from fabricatio_core.rust import CONFIG, PLAN, TASK
+from fabricatio_core.rust import CONFIG, PLAN, SMOL, TASK
 from fabricatio_mock import DUMMY_LLM_GROUP, MockScript, Value, make_test_role
 from fabricatio_novel.models.novel import ExportFormat
 from fabricatio_novel.models.plan import NovelPlan
@@ -16,10 +16,11 @@ from fabricatio_novel.models.series_book import SeriesBible
 # embedding/reranker twins) keep every dummy call out of the shared cache, so the
 # ``MockScript`` stack pops in seeded order. The stages resolve their own routing through
 # the variant slots — ``TASK`` for a run that names no group, ``PLAN`` for the structured
-# stages' (metadata, bible, roster, chapter/story/scene plans) fallback — so route both
-# variants to the dummy group.
+# stages' (metadata, bible, roster, chapter/story/scene plans) fallback, ``SMOL`` for the
+# illustration stage's default — so route all three variants to the dummy group.
 CONFIG.configure_llm_variant(TASK, DUMMY_LLM_GROUP)
 CONFIG.configure_llm_variant(PLAN, DUMMY_LLM_GROUP)
+CONFIG.configure_llm_variant(SMOL, DUMMY_LLM_GROUP)
 
 
 PLAN_PROBE_GROUP = "wf_plan_probe_run"
