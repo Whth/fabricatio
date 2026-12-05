@@ -1,6 +1,6 @@
 [project]
 name = "fabricatio-tool"
-version = "0.9.1"
+version = "0.9.2"
 description = "Tool execution layer for Fabricatio: wraps Python callables as discoverable, LLM-invocable tools."
 readme = "README.md"
 authors = [
