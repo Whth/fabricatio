@@ -6,7 +6,7 @@ authors.workspace = true
 license-file.workspace = true
 
 [dependencies]
-regex = "1.13.1"
+regex = "1.13.2"
 tex2typst-rs = "0.4.1"
 
 

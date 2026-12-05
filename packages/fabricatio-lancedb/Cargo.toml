@@ -15,16 +15,16 @@ error-mapping = { workspace = true, features = [
     "strum", "lancedb", "serde_json", "pythonize",
     "pyo3_cast", "arrow-schema", "thryd"
 ] }
-pyo3-stub-gen = "0.23.2"
+pyo3-stub-gen = "0.23.3"
 strum = { version = "0.28.0", features = ["derive"] }
 # 0.40.0 only compiles with `remote`: job.rs references the feature-gated Error::Http variant.
-lancedb = { version = "0.41.0", default-features = false, features = ["remote"] }
+lancedb = { version = "0.42.1", default-features = false, features = ["remote"] }
 pythonize = "0.30.0"
-uuid = { version = "1.29.2", features = ["v7"] }
-cached = "4.1.1"
+uuid = { version = "1.29.3", features = ["v7"] }
+cached = "4.2.0"
 serde_json = { version = "1.0.154", default-features = false }
 # Must match the arrow version lancedb vendors internally (re-exported via lancedb::arrow) — bump together.
-arrow-array = { version = "58.3.0", default-features = false }
+arrow-array = { version = "59.3.3", default-features = false }
 tokio = { version = "1.54.1", default-features = false }
 rayon = { version = "1.12.0", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }

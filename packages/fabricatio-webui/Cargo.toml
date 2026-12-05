@@ -19,11 +19,11 @@ chrono = { version = "0.4", features = ["serde"] }
 
 fabricatio-logger = { path = "../../crates/fabricatio-logger" }
 error-mapping = { path = "../../crates/error-mapping" }
-pyo3-stub-gen = { version = "0.23.2" }
+pyo3-stub-gen = { version = "0.23.3" }
 [features]
 default = ["pyo3/extension-module"]
 stubgen = []
 
 
 [build-dependencies]
-which = "8.0.6"
+which = "8.0.7"

@@ -16,14 +16,14 @@ mcp-manager = { workspace = true }
 mcp-server = { workspace = true }
 signify = { workspace = true }
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
-rmcp = { version = "3.10.0", features = ["transport-streamable-http-client-reqwest", "client"] }
+rmcp = { version = "3.12.1", features = ["transport-streamable-http-client-reqwest", "client"] }
 fabricatio-logger = { workspace = true }
 
-ignore = { version = "0.4.34" }
+ignore = { version = "0.4.35" }
 
 error-mapping = { workspace = true, features = ["pythonize", "serde_json", "mcp-manager"] }
 rayon = "1.12.0"
-pyo3-stub-gen = { version = "0.23.2", optional = true }
+pyo3-stub-gen = { version = "0.23.3", optional = true }
 
 [features]
 default = ["pyo3/extension-module"]

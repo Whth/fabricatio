@@ -15,19 +15,19 @@ handlebars = { version = "6.4.4", default-features = false, optional = true }
 biblatex = { version = "0.12.0", default-features = false, optional = true }
 validator = { version = "0.21.0", default-features = false, optional = true }
 tonic = { version = "0.14.9", default-features = false, optional = true, features = ["server"] }
-http = { version = "1.5.0", default-features = false, optional = true }
+http = { version = "1.6.0", default-features = false, optional = true }
 cfg-if = "1.0.5"
 tantivy = { version = "0.27.0", default-features = false, optional = true }
 mcp-manager = { path = "../mcp-manager", default-features = false, optional = true }
-lancedb = { version = "0.41.0", default-features = false, optional = true, features = ["remote"] }
+lancedb = { version = "0.42.1", default-features = false, optional = true, features = ["remote"] }
 strum = { version = "0.28.0", default-features = false, optional = true }
 thryd = { path = "../thryd", default-features = false, optional = true }
 jevlin = { path = "../jevlin", default-features = false, optional = true }
-postcard = { version = "1.1.3", default-features = false, optional = true }
+postcard = { version = "1.2.0", default-features = false, optional = true }
 # Only consumed by fabricatio-lancedb; must match lancedb's internal arrow version.
-arrow-schema = { version = "58.3.0", default-features = false, optional = true }
+arrow-schema = { version = "59.3.3", default-features = false, optional = true }
 llm_json = { version = "1.0.3", default-features = true, optional = true }
-regex = { version = "1.13.1", default-features = false, optional = true }
+regex = { version = "1.13.2", default-features = false, optional = true }
 rho-hashline = { version = "0.5", default-features = false, optional = true }
 
 [features]

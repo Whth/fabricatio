@@ -1,6 +1,6 @@
 use crate::Result;
 use crate::utils::{TimeStamp, current_timestamp};
-use heed::{Database, Env, EnvOpenOptions, types::*};
+use heed::{CommitOrAbort, Database, Env, EnvOpenOptions, types::*};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
 
@@ -85,7 +85,7 @@ pub struct PersistentCache {
     /// The LMDB environment (holds the memory map and manages transactions).
     env: Env,
     /// The typed database handle (key: `&str`, value: raw bytes).
-    db: Database<Str, Bytes>,
+    db: Database<'static, Str, Bytes>,
 }
 
 impl PersistentCache {
@@ -132,9 +132,14 @@ impl PersistentCache {
         // per process (the caller is responsible for not opening the same path twice).
         let env = unsafe { env_builder.open(path)? };
 
-        let mut wtxn = env.write_txn()?;
-        let db = env.create_database(&mut wtxn, Some(DB_NAME))?;
-        wtxn.commit()?;
+        let wtxn = env.write_txn()?;
+        let db = env
+            .create_databases_and_commit(wtxn, |opener, wtxn| {
+                opener
+                    .create_database::<Str, Bytes>(wtxn, Some(DB_NAME))
+                    .map(CommitOrAbort::<_, ()>::Commit)
+            })?
+            .unwrap_commit();
 
         Ok(Self { env, db })
     }
