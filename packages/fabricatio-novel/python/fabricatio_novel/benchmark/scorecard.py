@@ -8,7 +8,7 @@ a scene may use what its own plan and the prose before it license.
 This module only sequences the factories its models carry: reading a run's files
 belongs to ``StageArtifact``/``SceneRef`` and measuring what the run wrote to
 ``SceneScore.of``, ``RepetitionScore.of``, ``ProseScore.of`` and their siblings
-(see ``benchmark/models.py``). How a measurement reads is the templates'
+(see ``benchmark/models/``). How a measurement reads is the templates'
 business (``templates/built-in/bench_*.hbs``, bound in ``benchmark/report.py``).
 
 What this benchmark can and cannot measure, from calibrating it against audited
