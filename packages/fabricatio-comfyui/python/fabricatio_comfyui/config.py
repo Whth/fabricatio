@@ -1,7 +1,9 @@
 """Configuration for fabricatio-comfyui."""
 
+from pathlib import Path
+
 from fabricatio_core import CONFIG
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fabricatio_comfyui.models.catalog import LoraEntry
 from fabricatio_comfyui.models.resolution import Prop
@@ -71,6 +73,27 @@ class ComfyUIConfig(BaseModel):
 
     loras: tuple[LoraEntry, ...] = ()
     """User-declared LoRAs the LLM may choose from (see :mod:`fabricatio_comfyui.models.catalog`)."""
+
+    controlnet_model: str | None = None
+    """Default ControlNet model filename on the server.
+
+    Overrides the bundled ControlNet model knob for every generation; a
+    per-call ``controlnet_model=`` knob takes precedence.
+    """
+
+    controlnet_image: str | Path | None = None
+    """Default ControlNet reference image.
+
+    A server-side input name (``str``) or a local file (``Path``, uploaded
+    first by the client); a per-call ``controlnet_image=`` knob takes
+    precedence.
+    """
+
+    controlnet_strength: float | None = Field(default=None, ge=0)
+    """Default ControlNet application strength (must be non-negative).
+
+    A per-call ``controlnet_strength=`` knob takes precedence.
+    """
 
 
 comfyui_config = CONFIG.load("comfyui", ComfyUIConfig)

@@ -958,6 +958,18 @@ fabricatio-comfyui
      - string
      - ``default``
      - Bundled template to run: ``default`` (two-pass txt2img) or ``anima`` (separate checkpoint/CLIP/VAE, default 4:3 canvas).
+   * - ``controlnet_model``
+     - string | None
+     - ``None``
+     - Default ControlNet model filename on the server (``ControlNetLoader.control_net_name``); per-call ``controlnet_model=`` wins.
+   * - ``controlnet_image``
+     - string | Path | None
+     - ``None``
+     - Default ControlNet reference image: a server-side input name (``LoadImage.image``) or a local ``Path`` uploaded first; per-call ``controlnet_image=`` wins.
+   * - ``controlnet_strength``
+     - float | None
+     - ``None``
+     - Default ``ControlNetApplyAdvanced.strength`` (non-negative); per-call ``controlnet_strength=`` wins.
    * - ``mp``
      - float | None
      - ``None``

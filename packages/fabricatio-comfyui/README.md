@@ -11,13 +11,12 @@ API coverage.
 
 ## Design: workflows are fully internal
 
-The package owns its workflow graph: it is initialised entirely in Python
-code (an internal typed `Graph` model) and serialized to ComfyUI's API
-format only on submission. Callers never see, construct, or operate on a
-workflow — they supply high-level knobs (`prompt`, `negative_prompt`,
-`prop`, `mp`, `seed`, `steps`, `cfg`, `checkpoint`) and the package
-parameterises the built-in template internally. There is no `dict[str, Any]`
-workflow injection anywhere in the public signatures.
+The package owns its bundled workflow graphs: they are initialised entirely
+in Python code (internal typed `Graph` models) and serialized to ComfyUI's
+API format only on submission. Callers parameterise them with high-level
+knobs (`prompt`, `negative_prompt`, `prop`, `mp`, `seed`, `steps`, `cfg`,
+`checkpoint`, `controlnet_*`) and never pass raw graph dictionaries. There
+is no `dict[str, Any]` workflow injection anywhere in the public signatures.
 
 Naming follows `fabricatio-skill`: one `Use*` capability mixin
 (`UseComfyUI`) plus bare-noun response models (`ExecutionResult`,
@@ -28,11 +27,12 @@ docstring-only namespace.
 ## Architecture
 
 | Layer      | Module / Class                              | Purpose                                              |
-| Graph      | `Graph` / `GraphSimple` / `AnimaGraph` (`models/graph.py`, `models/anima.py`) | Typed templates initialised in Python — two-pass, single-pass, and anima — serialized to the ComfyUI wire format; internal only |
+| Graph      | `Graph` / `GraphSimple` / `GraphImg2Img` / `AnimaGraph` (`models/graph.py`, `models/anima.py`) | Typed templates initialised in Python — two-pass, single-pass, img2img, and anima — serialized to the ComfyUI wire format; internal only |
+| ControlNet | `ControlNetSpec` (`models/controlnet.py`)   | Transport-neutral ControlNet request spec applied to the bundled graphs |
 | Transport  | `ComfyUIHttpClient` / `ComfyUIClientBase`   | Async REST client; shared per-URL via `get_comfyui_client` |
-| Capability | `UseComfyUI` (`capabilities/comfyui.py`)    | Mixin: high-level generate (queue → poll → download)  |
-| API        | `api.py`                                    | One-shot functions that run on the shared pooled client |
-| Actions    | `GenerateImage`                             | Pluggable step for Fabricatio `WorkFlow`              |
+| Capability | `UseComfyUI` (`capabilities/comfyui.py`)    | Mixin: high-level generate for bundled workflows (queue → poll → download) |
+| API        | `api.py`                                    | One-shot functions (`generate_image`, `generate_simple_image`, `generate_anima_image`, `generate_img2img`) on the shared pooled client |
+| Actions    | `GenerateImage`, `GenerateControlNetImage` (`actions/`) | Pluggable steps for Fabricatio `WorkFlow`; the ControlNet action extends `GenerateImage` with the flat `controlnet_*` fields |
 
 ## Installation
 
@@ -64,13 +64,16 @@ download_dir = "./outputs"
 | `checkpoint` | `str \| None` | `None` | Checkpoint applied to every generation; a per-call `checkpoint=` knob takes precedence. |
 | `mp` | `float \| None` | `None` | Default megapixel budget of the finished image (`1.0` = 1,000,000 px); a template that upscales before its final pass sizes its base canvas so the upscaled output lands at the budget, while single-pass templates size the latent directly; a per-call `mp=` wins; `None` keeps the active template's canvas (768x512 default, 1344x1024 anima). |
 | `prop` | `Prop \| None` | `None` | Default aspect-ratio preset — enum member names (`prop_1_1`, `prop_4_3`, `prop_3_4`, `prop_3_2`, `prop_2_3`, `prop_16_9`, `prop_9_16`, `prop_5_4`, `prop_4_5`, `prop_21_9`, `prop_9_21`); a per-call `prop=` wins; `None` keeps the active template's ratio. |
+| `controlnet_model` | `str \| None` | `None` | Default ControlNet model filename on the server (`ControlNetLoader.control_net_name`); a per-call `controlnet_model=` wins. |
+| `controlnet_image` | `str \| Path \| None` | `None` | Default ControlNet reference image: a server-side input name (`str`) or a local `Path` uploaded via `POST /upload/image` first (`LoadImage.image`); a per-call `controlnet_image=` wins. |
+| `controlnet_strength` | `float \| None` | `None` | Default `ControlNetApplyAdvanced.strength` (non-negative); a per-call `controlnet_strength=` wins. |
 | `anima_checkpoint` | `str \| None` | `None` | Default checkpoint filename for `generate_anima_image` (the template holds a placeholder in source). |
 | `anima_clip` | `str \| None` | `None` | Default CLIP filename for `generate_anima_image`. |
 | `anima_vae` | `str \| None` | `None` | Default VAE filename for `generate_anima_image`. |
 | `download_dir` | `str \| None` | `None` | Default directory for generated images; a per-call `download_dir=` takes precedence. |
 
 
-The workflow kind is **not** configurable — it is the method you call:
+The bundled workflow kind is **not** configurable — it is the method you call:
 `generate_image` / `generate_simple_image` / `generate_anima_image`
 (client methods `generate` / `generate_simple` / `generate_anima`), plus
 the img2img refiner `generate_img2img` (same name on client, api, and
@@ -156,6 +159,81 @@ path = await generate_image(
 ```
 
 Access at runtime: `from fabricatio_comfyui.config import comfyui_config`.
+
+## ControlNet
+
+Every bundled generation method (`generate_image`, `generate_simple_image`,
+`generate_anima_image`, `generate_img2img`) accepts the same flat ControlNet
+knobs — ControlNet is configured by the model, reference image, and strength
+only. Each keyword overrides the matching `[ext.comfyui]` default:
+
+| Knob | Meaning |
+|---|---|
+| `controlnet_model` | Server-side ControlNet model filename (`ControlNetLoader.control_net_name`). |
+| `controlnet_image` | Reference image: a server-side input name (`str`) or a local `Path` (uploaded via `POST /upload/image` before submission). A `str` naming an existing local file is rejected as ambiguous — pass it as `Path(...)`. |
+| `controlnet_strength` | `ControlNetApplyAdvanced.strength`. |
+
+For a bundled graph, no ControlNet branch is added when every `controlnet_*`
+knob and config default is unset; inserting a new branch requires both
+`controlnet_model` and `controlnet_image`, and unset strength/window values
+fall back to ComfyUI's defaults (`1.0`, `0.0`..`1.0`). Programmatically,
+`BasePromptedGraph.with_controlnet(ControlNetSpec(...))` wires the same
+loader → apply → samplers branch into a bundled graph.
+
+```python
+from pathlib import Path
+
+from fabricatio_comfyui import generate_image
+
+path = await generate_image(
+    "a knight in polished armor, dramatic light",
+    negative_prompt="worst quality, blurry",
+    controlnet_model="control_v11p_sd15_openpose.safetensors",
+    controlnet_image=Path("./inputs/pose.png"),  # str = server-side input name
+    controlnet_strength=0.8,
+    download_dir="./outputs",
+)
+```
+
+### ControlNet action
+
+`GenerateControlNetImage` is a dedicated `Action` subclass for Fabricatio
+`WorkFlow`s. It inherits `GenerateImage` and adds the three flat ControlNet
+fields (`controlnet_model`, `controlnet_image`, `controlnet_strength`); the
+base `GenerateImage` action remains without any ControlNet fields.
+
+```python
+from pathlib import Path
+
+from fabricatio import WorkFlow
+from fabricatio_comfyui import GenerateControlNetImage
+
+GenerateControlNetWorkflow = WorkFlow(
+    name="ComfyUI Generate with ControlNet",
+    steps=(
+        GenerateControlNetImage(
+            prompt="masterpiece, best quality",
+            controlnet_model="control_v11p_sd15_openpose.safetensors",
+            controlnet_image=Path("./inputs/pose.png"),
+            controlnet_strength=0.8,
+            download_dir="./outputs",
+        ),
+    ),
+)
+```
+
+Configure the defaults in `fabricatio.toml`:
+
+```toml
+[ext.comfyui]
+base_url = "http://127.0.0.1:8188"
+download_dir = "./outputs"
+
+# Defaults for the flat controlnet_* knobs (per-call arguments win).
+controlnet_model = "control_v11p_sd15_openpose.safetensors"
+controlnet_image = "pose.png"   # server-side input name
+controlnet_strength = 0.8
+```
 
 ## Image size: megapixels x aspect ratio
 
@@ -291,10 +369,17 @@ asyncio.run(main())
 
 | Method                        | Description                                                            |
 |-------------------------------|------------------------------------------------------------------------|
-| `generate_image(prompt, …)`   | Queue the bundled graph → poll → download → return the image path (`Path \| None`); cancelling the call interrupts the running job server-side |
+| `generate_image(prompt, …)`   | Queue the bundled two-pass graph → poll → download → return the image path (`Path \| None`); cancelling the call interrupts the running job server-side |
+| `generate_simple_image(prompt, …)` | Same for the bundled single-pass graph (`Path \| None`) |
+| `generate_anima_image(prompt, …)`  | Same for the bundled anima graph (`Path \| None`) |
+| `generate_img2img(prompt, image, …)` | Refine an existing image on the bundled img2img graph (`Path \| None`) |
 
 `generate_image` keyword parameters: `negative_prompt`, `prop`, `mp`,
-`seed`, `steps`, `cfg`, `checkpoint`, `loras`, `download_dir`, `timeout`.
+`seed`, `steps`, `cfg`, `checkpoint`, `loras`, `controlnet_model`,
+`controlnet_image`, `controlnet_strength`, `download_dir`, `timeout`.
+`generate_simple_image`, `generate_anima_image`, and `generate_img2img`
+accept the same flat knobs (including `controlnet_*`); `generate_img2img`
+has no `prop`.
 `download_dir` resolution: per-call argument → scoped config on the
 Role (`UseComfyUI` inherits `ComfyUIScopedConfig`; set it as a subclass
 default `class ImageRole(Role, UseComfyUI): download_dir: str = "./outputs"`
@@ -335,7 +420,8 @@ its awaiting task is cancelled.
 
 | Class          | Fields                                                                                                    | Description                        |
 |----------------|-----------------------------------------------------------------------------------------------------------|------------------------------------|
-| `GenerateImage` | `prompt`, `negative_prompt`, `prop`, `mp`, `seed`, `steps`, `cfg`, `checkpoint`, `download_dir`, `timeout` | Generate images from typed knobs |
+| `GenerateImage` | `prompt`, `negative_prompt`, `prop`, `mp`, `seed`, `steps`, `cfg`, `checkpoint`, `download_dir`, `timeout` | Generate images from typed knobs (no ControlNet fields) |
+| `GenerateControlNetImage` | Inherits `GenerateImage` and adds `controlnet_model`, `controlnet_image`, `controlnet_strength` | Generate images with a ControlNet pass |
 
 ### Models
 
@@ -350,6 +436,7 @@ below is the propose-able generation instruction:
 | `HistoryEntry`   | Execution history — `status`, per-node `outputs`         |
 | `QueueInfo`      | Queue state — `queue_running`, `queue_pending`           |
 | `UploadResponse` | Upload result — `name`, `subfolder`, `type`              |
+| `ControlNetSpec` | ControlNet request spec (`models.controlnet`) — optional `model`, `image`, `strength`, `start_percent`, `end_percent` |
 | `SketchSpec`     | Complete generation instruction — `prompt`, `negative_prompt`, `prop`, `mp` — proposed by the LLM in one `propose` call |
 
 ## License

@@ -5,13 +5,32 @@ method's optional keyword arguments are captured in a frozen ``TypedDict`` so
 callers get full IDE completion and type-checking via ``**kwargs: Unpack[...]``.
 """
 
+from pathlib import Path
 from typing import TypedDict
 
 from fabricatio_comfyui.models.graph import LoraSpec
 from fabricatio_comfyui.models.resolution import Prop
 
 
-class TemplateKwargs(TypedDict, total=False):
+class ControlNetKwargs(TypedDict, total=False):
+    """ControlNet knobs accepted by ComfyUI generation methods.
+
+    Per-call values override :data:`comfyui_config` defaults; unset keys
+    fall back to config, and no ControlNet branch is added when all
+    resolved fields (model, image, strength) are unset.
+    """
+
+    controlnet_model: str | None
+    """ControlNet model filename on the server."""
+
+    controlnet_image: str | Path | None
+    """Reference image: a server-side input name or a local file uploaded first."""
+
+    controlnet_strength: float | None
+    """ControlNet application strength (must be non-negative)."""
+
+
+class TemplateKwargs(ControlNetKwargs, total=False):
     """Workflow-template knobs accepted directly by :meth:`ComfyUIClientBase.generate`.
 
     Only the provided keys override the bundled workflow template; absent
@@ -44,7 +63,7 @@ class TemplateKwargs(TypedDict, total=False):
     """LoRAs chained into the generation; each names a server-side file and a strength."""
 
 
-class Img2ImgKwargs(TypedDict, total=False):
+class Img2ImgKwargs(ControlNetKwargs, total=False):
     """Workflow-template knobs accepted by :meth:`ComfyUIClientBase.generate_img2img`.
 
     Only the provided keys override the bundled img2img template; absent

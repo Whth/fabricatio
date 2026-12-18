@@ -90,12 +90,13 @@ class ComfyUIClientBase(ABC):
         two-pass template derives its base-pass canvas so the upscaled
         output lands at the budget — and *prop* setting the aspect
         ratio; *checkpoint* falls back to config then the template, and
-        the remaining keys are direct template-level overrides.
-        *front* enqueues at the head of the queue and *timeout* bounds each
-        poll — both are queueing knobs consumed by the client and never
-        reach the template.  Prompts run sequentially; the return holds one
-        execution result per input prompt, in input order, without
-        downloading images.
+        the remaining keys are direct template-level overrides.  The
+        ``controlnet_*`` knobs configure a ControlNet pass, falling back
+        to :data:`comfyui_config`.  *front* enqueues at the head of the
+        queue and *timeout* bounds each poll — both are queueing knobs
+        consumed by the client and never reach the template.  Prompts run
+        sequentially; the return holds one execution result per input
+        prompt, in input order, without downloading images.
         """
 
     @abstractmethod

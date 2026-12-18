@@ -42,6 +42,7 @@ from fabricatio_comfyui.models.comfyui import (
     UploadResponse,
     ViewImageParams,
 )
+from fabricatio_comfyui.models.controlnet import ControlNetSpec
 from fabricatio_comfyui.models.graph import (
     BaseGraph,
     BasePromptedGraph,
@@ -52,6 +53,7 @@ from fabricatio_comfyui.models.graph import (
     LoraSpec,
 )
 from fabricatio_comfyui.models.kwargs_types import (
+    ControlNetKwargs,
     Img2ImgKwargs,
     PollKwargs,
     TemplateKwargs,
@@ -250,11 +252,59 @@ class ComfyUIHttpClient(ComfyUIClientBase):
         template = AnimaGraph.default().with_checkpoint(checkpoint_name).with_clip(clip_name).with_vae(vae_name)
         return self._apply_common(template, checkpoint=checkpoint_name, loras=loras)
 
+    def _resolve_controlnet(self, kwargs: ControlNetKwargs) -> ControlNetSpec | None:
+        """Resolve ControlNet knobs, per-call values overriding :data:`comfyui_config`.
+
+        Returns ``None`` when every resolved field is unset so callers leave
+        the template untouched.  Model and image are not required here;
+        template insertion validates them when the spec is applied.
+        """
+        model = first_available(
+            (kwargs.get("controlnet_model"), comfyui_config.controlnet_model),
+            raise_exception=False,
+        )
+        image = first_available(
+            (kwargs.get("controlnet_image"), comfyui_config.controlnet_image),
+            raise_exception=False,
+        )
+        strength = first_available(
+            (kwargs.get("controlnet_strength"), comfyui_config.controlnet_strength),
+            raise_exception=False,
+        )
+        if model is None and image is None and strength is None:
+            return None
+        return ControlNetSpec(model=model, image=image, strength=strength)
+
+    async def _prepare_controlnet(self, kwargs: ControlNetKwargs) -> ControlNetSpec | None:
+        """Resolve ControlNet knobs and upload a local reference image when needed.
+
+        A :class:`pathlib.Path` image is uploaded via ``POST /upload/image``
+        and replaced with the returned server-side input name; a ``str``
+        naming an existing local file is rejected as ambiguous.  Returns
+        ``None`` when no ControlNet field resolves to a value.
+        """
+        spec = self._resolve_controlnet(kwargs)
+        if spec is None:
+            return None
+        image = spec.image
+        if isinstance(image, Path):
+            uploaded = await self.upload_image(image)
+            prepared = spec.model_copy(deep=True)
+            prepared.image = self._input_image_name(uploaded)
+            return prepared
+        if isinstance(image, str) and Path(image).is_file():
+            raise ValueError(
+                f"{image!r} names an existing local file — pass it as Path(...) to upload it, "
+                "or pass the exact name of an image already in the server's input directory"
+            )
+        return spec
+
     def _render_graph(
         self,
         prompt: str,
         *,
         template: BaseTxt2ImgGraph | AnimaGraph,
+        controlnet: ControlNetSpec | None = None,
         **kwargs: Unpack[TemplateKwargs],
     ) -> BaseTxt2ImgGraph | AnimaGraph:
         """Copy *template* and apply the overrides for one prompt.
@@ -286,6 +336,8 @@ class ComfyUIHttpClient(ComfyUIClientBase):
         cfg = kwargs.get("cfg")
         if seed is not None or steps is not None or cfg is not None:
             graph.with_sampler(seed=seed, steps=steps, cfg=cfg)
+        if controlnet is not None:
+            graph.with_controlnet(controlnet)
         return graph
 
     async def _queue_and_wait(
@@ -335,7 +387,8 @@ class ComfyUIHttpClient(ComfyUIClientBase):
         canvas and checkpoint falling back to :data:`comfyui_config` first.
         """
         prompts = [prompt] if isinstance(prompt, str) else list(prompt)
-        graphs = (self._render_graph(one, template=template, **kwargs) for one in prompts)
+        controlnet = await self._prepare_controlnet(kwargs)
+        graphs = (self._render_graph(one, template=template, controlnet=controlnet, **kwargs) for one in prompts)
         return await self._queue_and_wait(graphs, front=front, timeout=timeout)
 
     async def generate(
@@ -352,9 +405,9 @@ class ComfyUIHttpClient(ComfyUIClientBase):
         construct one.  The two-pass template samples a base canvas,
         upscales it, and refines it on a second pass, so *mp* sizes the
         base canvas such that the upscaled output lands at the budget.
-        *front* enqueues at the head of the queue and *timeout* bounds
-        each poll — both are queueing knobs consumed here and never reach
-        the template.
+        ControlNet knobs apply to the bundled template.  *front* enqueues
+        at the head of the queue and *timeout* bounds each poll — both are
+        queueing knobs consumed here and never reach the template.
         """
         return await self._submit_txt2img(
             prompt,
@@ -481,6 +534,9 @@ class ComfyUIHttpClient(ComfyUIClientBase):
         template.with_sampler(seed=seed, steps=steps, cfg=cfg)
         if denoise is not None:
             template.with_denoise(denoise)
+        controlnet = await self._prepare_controlnet(kwargs)
+        if controlnet is not None:
+            template.with_controlnet(controlnet)
 
         def _graphs() -> Iterable[BaseGraph]:
             for one in prompts:
