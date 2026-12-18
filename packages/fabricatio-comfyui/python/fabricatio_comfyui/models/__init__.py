@@ -27,6 +27,7 @@ from fabricatio_comfyui.models.comfyui import (
     UploadResponse,
     ViewImageParams,
 )
+from fabricatio_comfyui.models.controlnet import ControlNetSpec
 from fabricatio_comfyui.models.graph import LoraSpec
 from fabricatio_comfyui.models.kwargs_types import (
     GenerateKwargs,
@@ -40,6 +41,7 @@ from fabricatio_comfyui.models.specs import SketchSpec
 
 __all__ = [
     "ComfyUIScopedConfig",
+    "ControlNetSpec",
     "ExecutionResult",
     "GenerateKwargs",
     "HistoryEntry",

@@ -242,6 +242,7 @@ class AnimaGraph(BaseTxt2ImgGraph):
     model_source: ClassVar[NodeRef] = NodeRef.first("loader")
     clip_source: ClassVar[NodeRef] = NodeRef.first("clip")
     clip_inputs: ClassVar[tuple[RewireField, ...]] = (RewireField.positive, RewireField.negative)
+    vae_source: ClassVar[NodeRef] = NodeRef.first("vae")
 
     loader: AnimaCheckpointLoaderNode
     """Checkpoint loader node."""
