@@ -1,52 +1,136 @@
-"""A module containing classes related to rule sets and rules.
+"""Weighted hierarchical rule tree models, rubric example types, and check results.
 
-This module provides the `Rule` and `RuleSet` classes, which are used to define and manage
-individual rules and collections of rules, respectively. These classes are designed to
-facilitate the creation, organization, and application of rules in various contexts,
-ensuring clarity, consistency, and enforceability. The module supports detailed
-descriptions, examples, and metadata for each rule and rule set, making it suitable for
-complex rule management systems.
+A `RuleTree` is a B-tree-like hierarchy of `RuleNode` criteria: every node carries a
+weight, the weights of a node's children sum to that node's weight, and the root
+carries weight 1.0. `RubricExample` is the corpus unit consumed by the extraction
+capability, and `CheckResult` carries what a check pass produced.
 """
 
-from typing import Self, Unpack
+import math
+from collections import deque
+from collections.abc import Iterator
+from typing import Self
 
-from fabricatio_capabilities.models.generic import PersistentAble
-from fabricatio_core.models.generic import Language, SketchedAble, WithBriefing
-from more_itertools import flatten
-
-
-class Rule(WithBriefing, Language, SketchedAble, PersistentAble):
-    """Represents a rule or guideline for a specific topic."""
-
-    violation_examples: list[str]
-    """A list of concrete examples demonstrating violations of this rule. Each example should
-    be a clear scenario or case that illustrates how the rule can be broken, including the
-    context, actions, and consequences of the violation. These examples should help in
-    understanding the boundaries of the rule."""
-
-    compliance_examples: list[str]
-    """A list of concrete examples demonstrating proper compliance with this rule. Each example
-    should be a clear scenario or case that illustrates how to correctly follow the rule,
-    including the context, actions, and positive outcomes of compliance. These examples should
-    serve as practical guidance for implementing the rule correctly."""
+from fabricatio_core.models.generic import Base, JSONList, SketchedAble
+from pydantic import Field, model_validator
 
 
-class RuleSet(SketchedAble, PersistentAble, WithBriefing, Language):
-    """Represents a collection of rules and guidelines for a particular topic."""
+class RubricExample(Base):
+    """A question paired with a good and/or a bad answer, the corpus unit of rubric extraction."""
 
-    rules: list[Rule]
-    """The collection of rules and guidelines contained in this rule set. Each rule should be
-    a well-defined, specific guideline that contributes to the overall purpose of the rule set.
-    The rules should be logically organized and consistent with each other, forming a coherent
-    framework for the topic or domain covered by the rule set."""
+    question: str
+    """The question the rubric criteria will be judged against."""
 
-    @classmethod
-    def gather(cls, *rulesets: Unpack[tuple["RuleSet", ...]]) -> Self:  # noqa: UP044
-        """Gathers multiple rule sets into a single rule set."""
-        if not rulesets:
-            raise ValueError("No rulesets provided")
-        return cls(
-            name=";".join(ruleset.name for ruleset in rulesets),
-            description=";".join(ruleset.description for ruleset in rulesets),
-            rules=list(flatten(r.rules for r in rulesets)),
-        )
+    good_answer: str | None = None
+    """An answer that satisfies the desired criteria, when such an example exists."""
+
+    bad_answer: str | None = None
+    """An answer that fails the desired criteria, when such an example exists."""
+
+    @model_validator(mode="after")
+    def _require_an_answer(self) -> Self:
+        """Reject an example that carries neither a good nor a bad answer."""
+        if not (self.good_answer or self.bad_answer):
+            raise ValueError("A RubricExample needs at least one of good_answer or bad_answer.")
+        return self
+
+
+class RuleNode(Base):
+    """One rubric criterion: a binary-judgeable description carrying a share of its parent's weight."""
+
+    title: str
+    """Short professional title of the criterion."""
+
+    description: str
+    """The criterion itself, phrased so a judge can answer yes/no about any given answer."""
+
+    weight: float = Field(gt=0)
+    """Share of the parent objective this node carries; the root of a tree carries 1.0."""
+
+    children: list["RuleNode"] = Field(default_factory=list)
+    """Sub-scope children; when present their weights sum to this node's weight."""
+
+    @model_validator(mode="after")
+    def _check_children_weight_sum(self) -> Self:
+        """Enforce the tree invariant: the children weights sum to this node's weight."""
+        if not self.children:
+            return self
+        total = sum(child.weight for child in self.children)
+        if not math.isclose(total, self.weight, rel_tol=1e-6, abs_tol=1e-9):
+            raise ValueError(f"Children weights sum to {total} but node `{self.title}` weighs {self.weight}.")
+        return self
+
+
+RuleNode.model_rebuild()
+
+
+class RubricCandidate(SketchedAble):
+    """One atomic rubric criterion proposed by the extractor before it is gated."""
+
+    title: str
+    """Short professional title of the proposed criterion."""
+
+    description: str
+    """The proposed binary-judgeable criterion."""
+
+
+class RubricCandidates(JSONList[RubricCandidate]):
+    """A proposed list of atomic rubric criteria, as the LLM returns it."""
+
+
+class RubricGroup(SketchedAble):
+    """The common scope of children regrouped under one intermediate node during a split."""
+
+    title: str
+    """Short professional title naming the shared scope."""
+
+    description: str
+    """The shared scope the grouped children all refine."""
+
+
+class RuleTree(Base):
+    """A weighted hierarchical rule tree rooted at a weight-1.0 node."""
+
+    name: str
+    """Name of the tree."""
+
+    description: str = ""
+    """What the tree's criteria judge, briefly."""
+
+    root: RuleNode
+    """The tree root; its weight must be 1.0."""
+
+    node_size: int = Field(default=4, ge=2)
+    """Maximum number of children a node may hold before it splits downward; at least two."""
+
+    @model_validator(mode="after")
+    def _check_root_weight(self) -> Self:
+        """Enforce that the root carries the whole objective."""
+        if not math.isclose(self.root.weight, 1.0, rel_tol=1e-6, abs_tol=1e-9):
+            raise ValueError(f"RuleTree root weight must be 1.0, got {self.root.weight}.")
+        return self
+
+    def bfs(self) -> Iterator[RuleNode]:
+        """Yield every node breadth-first, starting at the root."""
+        queue = deque([self.root])
+        while queue:
+            node = queue.popleft()
+            yield node
+            queue.extend(node.children)
+
+    def nodes(self) -> list[RuleNode]:
+        """Return every node of the tree in breadth-first order."""
+        return list(self.bfs())
+
+
+class CheckResult(Base):
+    """The outcome of checking an answer against a rule tree."""
+
+    violated: list[RuleNode]
+    """The nodes whose criterion the answer fails, ordered by weight descending (stable)."""
+
+    instruction: str
+    """One concatenated instruction listing the violated rubrics, usable as LLM guidance."""
+
+    total_weight: float
+    """The summed weight of the violated nodes."""

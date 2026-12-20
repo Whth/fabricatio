@@ -1,4 +1,6 @@
-"""This package provides the core functionality for the fabricatio-rule module.
+"""This package provides rule-based processing for the Fabricatio framework.
 
-It includes capabilities for rule-based processing, validation, and enforcement of specific rules within the application.
+It grows weighted hierarchical rule trees from question/answer examples (rubric
+extraction), checks answers against them through the Jev evaluation model, censors
+violating content, and persists built trees in a redistributable store.
 """

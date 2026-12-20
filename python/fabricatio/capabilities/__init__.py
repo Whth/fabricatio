@@ -30,9 +30,9 @@ if is_installed("fabricatio_rag"):
 
 if is_installed("fabricatio_rule"):
     from fabricatio_rule.capabilities.censor import Censor
-    from fabricatio_rule.capabilities.check import Check
+    from fabricatio_rule.capabilities.check import RuleCheck
 
-    __all__ += ["Censor", "Check"]
+    __all__ += ["Censor", "RuleCheck"]
 
 if is_installed("fabricatio_improve"):
     from fabricatio_improve.capabilities.correct import Correct

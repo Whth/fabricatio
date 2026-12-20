@@ -468,11 +468,11 @@ Apply structured rules to content.
     import asyncio
 
     from fabricatio import Role
-    from fabricatio.capabilities import Rule
-    from fabricatio_rule.ruleset import RuleSet
+    from fabricatio.capabilities import Censor
+    from fabricatio_rule.models.rule import RuleNode, RuleTree
 
 
-    class Processor(Role, Rule):
+    class Processor(Role, Censor):
         """Rule-based processor role."""
 
 
@@ -483,28 +483,20 @@ Apply structured rules to content.
             description="A role that processes content with rules.",
         )
 
-        # Define a rule set with multiple rules
-        ruleset = RuleSet.parse_obj({
-            "rules": [
-                {
-                    "name": "no-unsafe-html",
-                    "pattern": r"<script|javascript:",
-                    "action": "reject",  # reject: block content with match
-                    "message": "Unsafe content detected"
-                },
-                {
-                    "name": "sanitize-whitespace",
-                    "pattern": r"\s+",
-                    "action": "replace",  # replace: substitute matched text
-                    "replacement": " "
-                }
-            ]
-        })
-
-        result = await role.apply_rules(
-            "Some <script>alert('xss')</script>   text",
-            ruleset
+        # A weighted rule tree: every node is a binary-judgeable rubric criterion;
+        # children weights sum to their parent's weight and the root weighs 1.0
+        tree = RuleTree(
+            name="html-safety",
+            root=RuleNode(
+                title="Safe content",
+                description="The text contains no raw <script> tags or javascript: URLs.",
+                weight=1.0,
+            ),
         )
+
+        # Checking walks the tree breadth-first through the Jev model; a violated
+        # text is rewritten guided by the concatenated violated rubrics
+        result = await role.censor_string("Some <script>alert('xss')</script> text", tree)
         print(f"Processed: {result}")
 
 
@@ -513,10 +505,10 @@ Apply structured rules to content.
 
 Key patterns:
 
-- Define rules with ``RuleSet`` - each rule has pattern, action, and message
-- Actions: ``reject`` blocks content, ``replace`` substitutes text
-- ``apply_rules()`` processes content through all matching rules
-- Rules are executed in order, first match determines action
+- Define criteria in a ``RuleTree`` - every node is a binary-judgeable rubric carrying a weight
+- Children weights sum to their parent's weight; the root carries weight 1.0
+- ``censor_string()`` checks the text and corrects it guided by the violated rubrics
+- Trees grow from question/answer example pairs via ``RubricExtraction.build_tree()``
 
 Content Improvement
 -------------------
@@ -1071,7 +1063,7 @@ The repository includes the following example directories:
            string review "Code review, correction, diff editing, quality"
            string task_management "Task proposal, delegation, handling, cancellation, LLM-driven code generation"
            string rating "Multi-criteria rating and composite scoring"
-           string integrations "Anki deck generation, BibTeX search, ruleset drafting"
+           string integrations "Anki deck generation, BibTeX search, rule tree building"
        }
 
 

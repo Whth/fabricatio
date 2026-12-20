@@ -1,123 +1,82 @@
-"""Tests for fabricatio-rule actions and Censor capability."""
+"""Tests for the BuildRuleTree and CheckRuleTree actions."""
 
-import pytest
-from fabricatio_mock.models.mock_role import ProposeTestRole
-from fabricatio_rule.actions.rules import DraftRuleSet, GatherRuleset
-from fabricatio_rule.capabilities.censor import Censor
-from fabricatio_rule.models.rule import Rule, RuleSet
-
-# ---------------------------------------------------------------------------
-# GatherRuleset action tests
-# ---------------------------------------------------------------------------
+from fabricatio_mock.constants import DUMMY_EVALUATION_GROUP, DUMMY_LLM_GROUP
+from fabricatio_mock.models.evaluation import EvaluationResponse
+from fabricatio_mock.utils import setup_dummy_evaluations, setup_dummy_responses
+from fabricatio_rule.actions.rules import BuildRuleTree, CheckRuleTree
+from fabricatio_rule.models.rule import CheckResult, RubricExample, RuleNode, RuleTree
 
 
-class TestGatherRuleset:
-    """Tests for GatherRuleset action."""
+async def test_build_rule_tree_action_builds_from_examples() -> None:
+    """The action extracts a tree from its configured examples."""
+    setup_dummy_responses('[{"title": "Claim", "description": "States the claim."}]')
+    setup_dummy_evaluations(EvaluationResponse.judged(0.9), EvaluationResponse.judged(0.1))
+    action = BuildRuleTree(
+        tree_name="built",
+        examples=[RubricExample(question="Q", good_answer="g", bad_answer="b")],
+        llm_send_to=DUMMY_LLM_GROUP,
+        llm_no_cache=True,
+        llm_no_store=True,
+        evaluation_send_to=DUMMY_EVALUATION_GROUP,
+        evaluation_no_cache=True,
+        evaluation_no_store=True,
+    )
 
-    def test_from_mapping(self) -> None:
-        """Test creating GatherRuleset actions from a mapping."""
-        mapping = {"out1": ["rs_a", "rs_b"], "out2": ["rs_c"]}
-        actions = GatherRuleset.from_mapping(mapping)
-        assert len(actions) == 2
-        assert actions[0].output_key == "out1"
-        assert actions[0].to_gather == ["rs_a", "rs_b"]
-        assert actions[1].output_key == "out2"
-        assert actions[1].to_gather == ["rs_c"]
+    tree = await action._execute()
 
-    @pytest.mark.asyncio
-    async def test_execute_gathers_rulesets(self) -> None:
-        """Test _execute gathers rulesets from context."""
-        rule_a = Rule(name="A", description="a", violation_examples=[], compliance_examples=[])
-        rule_b = Rule(name="B", description="b", violation_examples=[], compliance_examples=[])
-        rs1 = RuleSet(name="Set1", description="first", rules=[rule_a])
-        rs2 = RuleSet(name="Set2", description="second", rules=[rule_b])
-
-        action = GatherRuleset(to_gather=["rs1", "rs2"])
-        result = await action._execute(rs1=rs1, rs2=rs2)
-        assert isinstance(result, RuleSet)
-        assert len(result.rules) == 2
-        assert result.name == "Set1;Set2"
-
-    @pytest.mark.asyncio
-    async def test_execute_missing_key_raises(self) -> None:
-        """Test _execute raises ValueError when key not in context."""
-        action = GatherRuleset(to_gather=["missing_key"])
-        with pytest.raises(ValueError, match="not found in context"):
-            await action._execute()
-
-    @pytest.mark.asyncio
-    async def test_execute_invalid_type_raises(self) -> None:
-        """Test _execute raises TypeError when value is not a RuleSet."""
-        action = GatherRuleset(to_gather=["bad_key"])
-        with pytest.raises(TypeError, match="Invalid RuleSet instance"):
-            await action._execute(bad_key="not a ruleset")
+    assert isinstance(tree, RuleTree)
+    assert tree.name == "built"
+    assert len(tree.root.children) == 1
 
 
-# ---------------------------------------------------------------------------
-# DraftRuleSet action tests
-# ---------------------------------------------------------------------------
+async def test_check_rule_tree_action_checks_configured_answer() -> None:
+    """The action checks its configured answer against its configured tree."""
+    setup_dummy_evaluations(EvaluationResponse.judged(0.1))
+    action = CheckRuleTree(
+        tree=RuleTree(name="t", root=RuleNode(title="r", description="d", weight=1.0)),
+        answer="text",
+        evaluation_send_to=DUMMY_EVALUATION_GROUP,
+        evaluation_no_cache=True,
+        evaluation_no_store=True,
+    )
+
+    result = await action._execute()
+
+    assert isinstance(result, CheckResult)
+    assert len(result.violated) == 1
 
 
-class TestDraftRuleSet:
-    """Tests for DraftRuleSet action."""
+async def test_check_rule_tree_action_reads_context_keys() -> None:
+    """The action reads the tree and the answer from the context keys it was configured with."""
+    setup_dummy_evaluations(EvaluationResponse.judged(0.9))
+    tree = RuleTree(name="t", root=RuleNode(title="r", description="d", weight=1.0))
+    action = CheckRuleTree(
+        tree_key="tree_in_cxt",
+        answer_key="answer_in_cxt",
+        evaluation_send_to=DUMMY_EVALUATION_GROUP,
+        evaluation_no_cache=True,
+        evaluation_no_store=True,
+    )
 
-    def test_from_mapping(self) -> None:
-        """Test creating DraftRuleSet actions from a mapping."""
-        mapping = {"out1": (3, "strict grammar rules"), "out2": (0, "style guide")}
-        actions = DraftRuleSet.from_mapping(mapping)
-        assert len(actions) == 2
-        assert actions[0].output_key == "out1"
-        assert actions[0].rule_count == 3
-        assert actions[0].ruleset_requirement == "strict grammar rules"
-        assert actions[1].output_key == "out2"
-        assert actions[1].rule_count == 0
-        assert actions[1].ruleset_requirement == "style guide"
+    result = await action._execute(tree_in_cxt=tree, answer_in_cxt="answer")
 
-    def test_default_values(self) -> None:
-        """Test DraftRuleSet default field values."""
-        action = DraftRuleSet()
-        assert action.output_key == "drafted_ruleset"
-        assert action.ruleset_requirement is None
-        assert action.rule_count == 0
+    assert result.violated == []
 
 
-# ---------------------------------------------------------------------------
-# Censor capability tests
-# ---------------------------------------------------------------------------
+def test_build_rule_tree_from_mapping() -> None:
+    """from_mapping builds one action per mapping entry with the right fields."""
+    examples = [RubricExample(question="Q", good_answer="g")]
+    actions = BuildRuleTree.from_mapping({"k1": ("tree-one", examples), "k2": ("tree-two", examples)})
+
+    assert [action.output_key for action in actions] == ["k1", "k2"]
+    assert [action.tree_name for action in actions] == ["tree-one", "tree-two"]
+    assert all(action.examples == examples for action in actions)
 
 
-class CensorRole(ProposeTestRole, Censor):
-    """Test role combining ProposeTestRole with Censor capability."""
+def test_check_rule_tree_from_mapping() -> None:
+    """from_mapping builds one action per mapping entry with the right context keys."""
+    actions = CheckRuleTree.from_mapping({"k1": ("tree_key", "answer_key")})
 
-
-class TestCensor:
-    """Tests for Censor capability."""
-
-    @pytest.fixture
-    def role(self) -> CensorRole:
-        """Create a CensorRole instance."""
-        return CensorRole(name="censor")
-
-    @pytest.mark.asyncio
-    async def test_censor_string_no_improvements(self, role: CensorRole) -> None:
-        """Test censor_string returns text unchanged when check returns empty list."""
-        from unittest.mock import AsyncMock, patch
-
-        rule = Rule(name="R", description="r", violation_examples=[], compliance_examples=[])
-        rs = RuleSet(name="Test", description="test", rules=[rule])
-
-        with patch.object(type(role), "check_string", new_callable=AsyncMock, return_value=[]):
-            result = await role.censor_string("clean text", rs)
-        assert result == "clean text"
-
-    @pytest.mark.asyncio
-    async def test_censor_string_none_check(self, role: CensorRole) -> None:
-        """Test censor_string returns None when check returns None."""
-        from unittest.mock import AsyncMock, patch
-
-        rule = Rule(name="R", description="r", violation_examples=[], compliance_examples=[])
-        rs = RuleSet(name="Test", description="test", rules=[rule])
-
-        with patch.object(type(role), "check_string", new_callable=AsyncMock, return_value=None):
-            result = await role.censor_string("text", rs)
-        assert result is None
+    assert actions[0].output_key == "k1"
+    assert actions[0].tree_key == "tree_key"
+    assert actions[0].answer_key == "answer_key"

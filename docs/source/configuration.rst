@@ -1331,18 +1331,34 @@ fabricatio-rule
      - Type
      - Default
      - For
-   * - ``ruleset_requirement_breakdown_template``
+   * - ``rubric_extraction_template``
      - string
-     - ``built-in/ruleset_requirement_breakdown``
-     - breakdown a ruleset requirement
-   * - ``rule_requirement_template``
+     - ``built-in/rubric_extraction``
+     - propose rubric criteria from an example pair
+   * - ``rubric_revision_template``
      - string
-     - ``built-in/rule_requirement``
-     - generate a rule requirement
-   * - ``check_string_template``
+     - ``built-in/rubric_revision``
+     - re-prompt after a fully rejected round
+   * - ``child_rubric_template``
      - string
-     - ``built-in/check_string``
-     - check a string
+     - ``built-in/child_rubric``
+     - propose sub-scope child criteria under a node
+   * - ``group_rubric_template``
+     - string
+     - ``built-in/group_rubric``
+     - name the common scope of regrouped children
+   * - ``censor_correction_template``
+     - string
+     - ``built-in/censor_correction``
+     - correct a text the rule tree rejected
+   * - ``node_size``
+     - int
+     - ``4``
+     - maximum children per node before a split
+   * - ``max_extraction_rounds``
+     - int
+     - ``3``
+     - propose-evaluate-revise rounds per example
 
 fabricatio-sandbox
 ^^^^^^^^^^^^^^^^^^

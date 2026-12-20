@@ -7,7 +7,7 @@
 [![PyPI Downloads](https://static.pepy.tech/badge/fabricatio-rule)](https://pepy.tech/projects/fabricatio-rule)
 [![Build Tool: uv](https://img.shields.io/badge/built%20with-uv-orange)](https://github.com/astral-sh/uv)
 
-LLM-backed rule drafting, content validation, and correction enforcement for Fabricatio agents.
+Weighted hierarchical rule trees, rubric-as-critic extraction, Jev-based checking, and check-then-correct enforcement for Fabricatio agents.
 
 ## Installation
 
@@ -19,88 +19,111 @@ uv pip install fabricatio[rule]
 
 ## Overview
 
-`fabricatio-rule` provides capability mixins and actions that let Fabricatio agents validate and correct content against structured, machine-readable rulesets. Rulesets are drafted from natural language requirements using the agent's configured LLM, then applied to strings or structured objects (implementing `Display`/`WithBriefing`). Violations produce typed `Improvement` objects — making downstream correction workflows fully automated.
+`fabricatio-rule` grows a weighted hierarchical rule tree (B-tree-like): every `RuleNode` is an atomic, binary-judgeable rubric criterion carrying a weight; the children weights sum to their parent's weight; the root carries weight 1.0; a node holds at most `node_size` children and splits **downward** when it overflows (same-scope children are regrouped under a new intermediate node and become grandchildren).
+
+Criteria are extracted from question/answer example pairs by the rubric-as-critic method: the LLM proposes atomic criteria, the **Jev** evaluation model gates every candidate on the example (the good answer must satisfy it, the bad answer must fail it), and fully rejected rounds are revised. The corpus is processed incrementally — one example per prompt — so 1000+ pairs stay feasible. A child rubric is always a **sub-scope** of its parent: the parent is the base and the child sharpens one sub-area of it.
+
+Checking walks the tree breadth-first through the Jev model and collects **all** violated nodes into one concatenated instruction usable as LLM guidance. Built trees persist in a redistributable store (manifest + blake3-hashed tree files) that can be copied between machines and read anywhere.
 
 ## Key Types
 
 | Class | Role |
 |---|---|
-| `Rule` | A single rule: name, description, plus lists of `violation_examples` and `compliance_examples`. Extends `WithBriefing`, `Language`, `SketchedAble`, `PersistentAble`. |
-| `RuleSet` | A named collection of `Rule` instances. Has a `gather(*rulesets)` classmethod to merge multiple rulesets into one. Extends the same base classes as `Rule`. |
-| `RuleSetMetadata` | A `Patch[RuleSet]` for updating a ruleset's name and description fields, used internally during drafting. |
-| `CheckKwargs` | Typed kwargs for check operations; extends `ReferencedKwargs[Improvement]` with a `ruleset: RuleSet` field. |
+| `RuleNode` | One rubric criterion: `title`, `description` (binary-judgeable), `weight > 0`, and `children` whose weights sum to the node's weight. |
+| `RuleTree` | `name`, `description`, weight-1.0 `root`, `node_size` (default 4). Provides `bfs()` (breadth-first iterator incl. the root) and `nodes()`. |
+| `RubricExample` | A `question` plus a `good_answer` and/or `bad_answer` (at least one required) — the corpus unit of extraction. |
+| `CheckResult` | `violated` nodes (weight-descending, stable), one concatenated `instruction`, and `total_weight`. |
+| `TreeManifestEntry` / `TreeStoreManifest` | The store's per-tree manifest record and the manifest document. |
 
 ## Capabilities
 
-### `Check` — rule-based validation
+### `RubricExtraction` — rubric-as-critic extraction
 
-`from fabricatio_rule.capabilities.check import Check`
+`from fabricatio_rule.capabilities.extract import RubricExtraction`
 
-An ABC mixin (extends `EvidentlyJudge`, `Propose`) that adds rule-aware validation to any agent:
+An ABC mixin (`Propose`, `UseEmbedding`, `UseEvaluation`) that grows rule trees from example pairs:
 
 ```python
-class Check(EvidentlyJudge, Propose, ABC):
-    async def draft_ruleset(
-        self, ruleset_requirement: str, rule_count: int = 0, **kwargs
-    ) -> Optional[RuleSet]: ...
+class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
+    async def extract_rubrics(
+        self, example: RubricExample, *, parent: RuleNode | None = None, send_to: str | None = None, **kwargs
+    ) -> list[RuleNode] | None: ...
 
-    async def check_string_against_rule(
-        self, input_text: str, rule: Rule, reference: str = "", **kwargs
-    ) -> Optional[Improvement]: ...
+    async def build_tree(
+        self, examples: Sequence[RubricExample], *, name: str, description: str = "", node_size: int | None = None, **kwargs
+    ) -> RuleTree: ...
 
-    async def check_obj_against_rule(
-        self, obj: M, rule: Rule, reference: str = "", **kwargs
-    ) -> Optional[Improvement]: ...
-
-    async def check_string(
-        self, input_text: str, ruleset: RuleSet, reference: str = "", **kwargs
-    ) -> Optional[List[Improvement]]: ...
-
-    async def check_obj(
-        self, obj: M, ruleset: RuleSet, reference: str = "", **kwargs
-    ) -> Optional[List[Improvement]]: ...
+    async def decompose_node(
+        self, node: RuleNode, examples: Sequence[RubricExample], *, node_size: int | None = None,
+        send_to: str | None = None, **kwargs
+    ) -> list[RuleNode] | None: ...
 ```
 
-- `draft_ruleset` breaks a natural language requirement into individual rule requirements, proposes `Rule` instances and a `RuleSetMetadata` patch, then assembles the final `RuleSet`.
-- `check_string` / `check_obj` validate content against every rule in a ruleset concurrently, returning a list of `Improvement` objects (one per violation).
-- `check_string_against_rule` / `check_obj_against_rule` validate against a single rule. They use `evidently_judge` to confirm a violation, then propose an `Improvement` if one is found.
+- `extract_rubrics` proposes atomic criteria from the extraction template (with the parent's title/description when a parent is given), gates each candidate with `evaluate_verdict` (good ⇒ satisfied, bad ⇒ not satisfied), and re-prompts with failure feedback via the revision template for up to `max_extraction_rounds` rounds. Returned nodes carry provisional weights; the caller fixes them.
+- `build_tree` processes the corpus incrementally — one example per prompt: extract → merge/attach → rebalance → split on overflow — and returns the finished `RuleTree`.
+- `decompose_node` proposes sub-scope child criteria under an existing node, gates them, then merges, attaches, rebalances, and splits.
+
+Tree maintenance policies (documented in the module): duplicates merge by embedding cosine similarity (≥ 0.95 — the earliest phrasing survives); rebalancing splits the parent weight equally over its children (last child takes the residual) and rescales every descendant subtree; overflow splits group same-scope children (cosine ≥ 0.8) under generated intermediate nodes that weigh the sum of their children.
+
+### `RuleCheck` — BFS checking through Jev
+
+`from fabricatio_rule.capabilities.check import RuleCheck`
+
+An ABC mixin (`UseEvaluation`):
+
+```python
+class RuleCheck(UseEvaluation, ABC):
+    async def check_tree(self, tree: RuleTree, answer: str, **kwargs) -> CheckResult: ...
+    async def check_obj(self, tree: RuleTree, obj: M, **kwargs) -> CheckResult: ...
+```
+
+`check_tree` walks the tree breadth-first (verdicts asked concurrently within each level, BFS order kept in results), collects every violated node — never stopping at the first — orders them by weight descending (stable), concatenates their rubrics into one instruction usable as LLM guidance, and reports the summed weight. `check_obj` converts an object via `Display.display()` / `WithBriefing.briefing` first.
 
 ### `Censor` — check-then-correct workflows
 
 `from fabricatio_rule.capabilities.censor import Censor`
 
-An ABC mixin (extends `Correct`, `Check`) that combines validation and correction:
+An ABC mixin (`RuleCheck`, `Propose`):
 
 ```python
-class Censor(Correct, Check, ABC):
-    async def censor_string(
-        self, input_text: str, ruleset: RuleSet, **kwargs
-    ) -> Optional[str]: ...
-
-    async def censor_obj(
-        self, obj: M, ruleset: RuleSet, **kwargs
-    ) -> Optional[M]: ...
-
-    async def censor_obj_inplace(
-        self, obj: M, ruleset: RuleSet, **kwargs
-    ) -> Optional[M]: ...
+class Censor(RuleCheck, Propose, ABC):
+    async def censor_obj(self, obj: M, tree: RuleTree, *, reference: str = "", **kwargs) -> M | None: ...
+    async def censor_obj_inplace(self, obj: M, tree: RuleTree, *, reference: str = "", **kwargs) -> M | None: ...
+    async def censor_string(self, input_text: str, tree: RuleTree, *, reference: str = "", **kwargs) -> str | None: ...
 ```
 
-Each method checks the input against the ruleset, gathers any `Improvement` results, then applies corrections via `fabricatio-improve`'s `Correct` capability. Returns the corrected value, or the original if no violations are found.
+Each method checks the value against the tree; when no criterion is violated the original passes through untouched, otherwise the LLM produces a corrected value guided by the check's instruction and the optional reference. `None` on correction failure.
+
+## Store
+
+`from fabricatio_rule.store import RuleTreeReader, RuleTreeWriter`
+
+```python
+writer = RuleTreeWriter(root="rule-store")
+entry = writer.save(tree)            # atomic write + manifest upsert; version bumps on re-save
+writer.remove(entry.tree_id)         # -> bool
+
+reader = RuleTreeReader(root="rule-store")
+reader.list()                        # -> list[TreeManifestEntry]
+tree = reader.load(entry.tree_id)    # hash-verified; raises ValueError on mismatch or unknown key
+reader.verify(entry)                 # -> bool
+```
+
+Layout: `<root>/manifest.json` + `<root>/trees/<tree_id>.json`. All writes are atomic (temp file in the target directory + `os.replace`) and every manifest path is store-relative, so a copied store directory reads and verifies anywhere.
 
 ## Actions
 
-### `DraftRuleSet`
+### `BuildRuleTree`
 
-`from fabricatio_rule.actions.rules import DraftRuleSet`
+`from fabricatio_rule.actions.rules import BuildRuleTree`
 
-An `Action` (mixing in `Check` and `FromMapping`) that drafts a `RuleSet` from a natural language requirement and stores it in the agent's context under `output_key` (default `"drafted_ruleset"`). Supports batch creation via `from_mapping`.
+An `Action` (mixing in `RubricExtraction` and `FromMapping`) that builds a `RuleTree` from `RubricExample` pairs (configured on the action or passed to `_execute(examples=...)`) and stores it under `output_key` (default `"built_rule_tree"`). Supports batch creation via `from_mapping`.
 
-### `GatherRuleset`
+### `CheckRuleTree`
 
-`from fabricatio_rule.actions.rules import GatherRuleset`
+`from fabricatio_rule.actions.rules import CheckRuleTree`
 
-An `Action` (mixing in `FromMapping`) that gathers multiple `RuleSet` instances from the agent's context into a single merged ruleset via `RuleSet.gather()`. Validates that all named keys exist and reference `RuleSet` instances.
+An `Action` (mixing in `RuleCheck` and `FromMapping`) that checks an answer against a rule tree (configured fields or context keys via `tree_key`/`answer_key`) and stores the `CheckResult` under `output_key` (default `"checked_rule_result"`). Supports batch creation via `from_mapping`.
 
 ## Configuration
 
@@ -112,59 +135,59 @@ All options below are read through the fabricatio configuration chain (see the
 
 ```toml
 [ext.rule]
-ruleset_requirement_breakdown_template = "built-in/ruleset_requirement_breakdown"
-rule_requirement_template = "built-in/rule_requirement"
-check_string_template = "built-in/check_string"
+rubric_extraction_template = "built-in/rubric_extraction"
+rubric_revision_template = "built-in/rubric_revision"
+child_rubric_template = "built-in/child_rubric"
+group_rubric_template = "built-in/group_rubric"
+censor_correction_template = "built-in/censor_correction"
+node_size = 4
+max_extraction_rounds = 3
 ```
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `ruleset_requirement_breakdown_template` | `str` | `"built-in/ruleset_requirement_breakdown"` | The name of the ruleset requirement breakdown template which will be used to breakdown a ruleset requirement. |
-| `rule_requirement_template` | `str` | `"built-in/rule_requirement"` | The name of the rule requirement template which will be used to generate a rule requirement. |
-| `check_string_template` | `str` | `"built-in/check_string"` | The name of the check string template which will be used to check a string. |
+| `rubric_extraction_template` | `str` | `"built-in/rubric_extraction"` | Template that proposes atomic rubric criteria from a question and its good/bad answers. |
+| `rubric_revision_template` | `str` | `"built-in/rubric_revision"` | Template that re-prompts the extractor after the Jev gate rejected every candidate. |
+| `child_rubric_template` | `str` | `"built-in/child_rubric"` | Template that proposes sub-scope child criteria under an existing node. |
+| `group_rubric_template` | `str` | `"built-in/group_rubric"` | Template that names the common scope of children regrouped during a split. |
+| `censor_correction_template` | `str` | `"built-in/censor_correction"` | Template that asks the LLM to correct a text the rule tree rejected. |
+| `node_size` | `int` | `4` | Maximum number of children a rule node may hold before it splits downward. |
+| `max_extraction_rounds` | `int` | `3` | Maximum propose-evaluate-revise rounds spent per example pair. |
 
 Access at runtime: `from fabricatio_rule.config import rule_config`.
 
 ## Usage
 
 ```python
-from fabricatio_rule.actions.rules import DraftRuleSet, GatherRuleset
 from fabricatio_rule.capabilities.censor import Censor
-from fabricatio_rule.models.rule import RuleSet
+from fabricatio_rule.capabilities.extract import RubricExtraction
+from fabricatio_rule.models.rule import RubricExample
 
 
-class MyCensor(Censor):
-    """Agent that validates and corrects content against rules."""
-    pass
+class MyAgent(Censor, RubricExtraction):
+    """Agent that builds, checks, and corrects content against a rule tree."""
 
 
-async def example():
-    # Generate a ruleset from a natural language requirement
-    draft = DraftRuleSet(
-        ruleset_requirement="Professional tone: no slang, no contractions, formal grammar",
-        output_key="style_rules",
-    )
-    style_rules: RuleSet = await draft._execute()
+async def example() -> None:
+    examples = [
+        RubricExample(
+            question="Summarize the article's main claim.",
+            good_answer="The summary states that the study found a correlation between X and Y.",
+            bad_answer="The summary only mentions the authors' affiliation.",
+        )
+    ]
+    agent = MyAgent(name="rule-agent")
 
-    # Check and correct content
-    censor = MyCensor()
-    result = await censor.censor_string(
-        "this aint right lol",
-        style_rules,
-    )
-    print(f"Corrected: {result}")
-```
+    # Build a weighted rule tree from example pairs
+    tree = await agent.build_tree(examples, name="summary-quality")
 
-Merging multiple rulesets:
+    # Check an answer; the result carries one concatenated instruction
+    result = await agent.check_tree(tree, "The authors are from X university.")
+    print(result.instruction, result.total_weight)
 
-```python
-async def merge_example(cxt):
-    gather = GatherRuleset(
-        to_gather=["style_rules", "grammar_rules"],
-        output_key="all_rules",
-    )
-    combined = await gather._execute(**cxt)
-    # combined is RuleSet.gather(style_rules, grammar_rules)
+    # Or check-then-correct in one step
+    corrected = await agent.censor_string("The authors are from X university.", tree)
+    print(f"Corrected: {corrected}")
 ```
 
 ## Package Structure
@@ -173,26 +196,28 @@ async def merge_example(cxt):
 fabricatio-rule/
 ├── python/fabricatio_rule/
 │   ├── actions/
-│   │   └── rules.py           # DraftRuleSet, GatherRuleset
+│   │   └── rules.py           # BuildRuleTree, CheckRuleTree
 │   ├── capabilities/
-│   │   ├── check.py           # Check mixin
-│   │   └── censor.py          # Censor mixin
+│   │   ├── check.py           # RuleCheck mixin
+│   │   ├── censor.py          # Censor mixin
+│   │   └── extract.py         # RubricExtraction mixin
 │   ├── models/
-│   │   ├── rule.py            # Rule, RuleSet
-│   │   ├── patch.py           # RuleSetMetadata
-│   │   └── kwargs_types.py    # CheckKwargs
+│   │   ├── rule.py            # RuleNode, RuleTree, RubricExample, CheckResult, proposal models
+│   │   └── store.py           # TreeManifestEntry, TreeStoreManifest
+│   ├── store.py               # RuleTreeReader, RuleTreeWriter
 │   └── config.py              # RuleConfig, rule_config
 └── python/tests/
-    ├── test_check.py
-    └── test_ruleset.py
+    ├── test_rule_models.py
+    ├── test_rule_extract.py
+    ├── test_rule_check.py
+    ├── test_rule_actions.py
+    └── test_rule_store.py
 ```
 
 ## Dependencies
 
-- `fabricatio-core` — base interfaces, templates, action infrastructure
-- `fabricatio-improve` — `Improvement` model and `Correct` capability
-- `fabricatio-judge` — `EvidentlyJudge` for violation detection
-- `fabricatio-capabilities` — base capability patterns (`Patch`, `ProposedUpdateAble`)
+- `fabricatio-core` — base interfaces, templates, the evaluation/propose/embedding capabilities, and action infrastructure
+- `fabricatio-capabilities` — `ProposedUpdateAble` for in-place correction
 
 ## License
 

@@ -19,7 +19,7 @@ from fabricatio_lancedb.capabilities.lancedb import LancedbAddRAGConfig, Lancedb
 from fabricatio_lancedb.config import lancedb_config
 from fabricatio_rag.actions.db import StoreDocuments
 from fabricatio_rule.capabilities.censor import Censor
-from fabricatio_rule.models.rule import RuleSet
+from fabricatio_rule.models.rule import RuleTree
 
 from fabricatio_typst.actions.article import ComposeSubsectionsStage
 from fabricatio_typst.capabilities.rag import CitationSubsectionCompose
@@ -49,14 +49,14 @@ class TweakArticleLancedbRAG(
 
     This class inherits from `Action`, `RAG`, and `Censor` to provide capabilities for writing and refining articles
     using Retrieval-Augmented Generation (RAG) techniques. It processes an article outline, enhances subsections by
-    searching for related references, and applies censoring rules to ensure compliance with the provided ruleset.
+    searching for related references, and applies censoring rules to ensure compliance with the provided rule tree.
     """
 
     output_key: str = "rag_tweaked_article"
     """The key used to store the output of the action."""
 
-    ruleset: RuleSet | None = None
-    """The ruleset to be used for censoring the article."""
+    rule_tree: RuleTree | None = None
+    """The rule tree to be used for censoring the article."""
 
     ref_limit: int = 30
     """The limit of references to be retrieved"""
@@ -65,7 +65,7 @@ class TweakArticleLancedbRAG(
         self,
         article: Article,
         table_name: str = lancedb_config.default_table_name,
-        twk_rag_ruleset: RuleSet | None = None,
+        twk_rag_rule_tree: RuleTree | None = None,
         parallel: bool = False,
         **cxt,
     ) -> Article:
@@ -77,7 +77,7 @@ class TweakArticleLancedbRAG(
         Args:
             article (Article): The article to be processed.
             table_name (str): The LanceDB table holding the reference corpus; defaults to the configured table.
-            twk_rag_ruleset (Optional[RuleSet]): The ruleset to apply for censoring. If not provided, the class's ruleset is used.
+            twk_rag_rule_tree (Optional[RuleTree]): The rule tree to apply for censoring. If not provided, the class's rule_tree is used.
             parallel (bool): If True, process subsections in parallel. Otherwise, process them sequentially.
             **cxt: Additional context parameters.
 
@@ -88,7 +88,7 @@ class TweakArticleLancedbRAG(
             await gather(
                 *[
                     self._inner(
-                        article, subsec, ok(twk_rag_ruleset or self.ruleset, "No ruleset provided!"), table_name
+                        article, subsec, ok(twk_rag_rule_tree or self.rule_tree, "No rule tree provided!"), table_name
                     )
                     for _, __, subsec in article.iter_subsections()
                 ],
@@ -97,11 +97,11 @@ class TweakArticleLancedbRAG(
         else:
             for _, __, subsec in article.iter_subsections():
                 await self._inner(
-                    article, subsec, ok(twk_rag_ruleset or self.ruleset, "No ruleset provided!"), table_name
+                    article, subsec, ok(twk_rag_rule_tree or self.rule_tree, "No rule tree provided!"), table_name
                 )
         return article
 
-    async def _inner(self, article: Article, subsec: ArticleSubsection, ruleset: RuleSet, table_name: str) -> None:
+    async def _inner(self, article: Article, subsec: ArticleSubsection, tree: RuleTree, table_name: str) -> None:
         """Enhance a subsection of the article with references and apply censoring rules.
 
         This method refines the query for the subsection, retrieves related references, and applies censoring rules
@@ -110,7 +110,7 @@ class TweakArticleLancedbRAG(
         Args:
             article (Article): The article containing the subsection.
             subsec (ArticleSubsection): The subsection to be enhanced.
-            ruleset (RuleSet): The ruleset to apply for censoring.
+            tree (RuleTree): The rule tree to apply for censoring.
             table_name (str): The LanceDB table to search for the references.
 
         Returns:
@@ -129,7 +129,7 @@ class TweakArticleLancedbRAG(
         refs = await self.afetch_document(refind_q, conf)
         await self.censor_obj_inplace(
             subsec,
-            ruleset=ruleset,
+            tree=tree,
             reference=f"{'\n\n'.join(d.display() for d in refs)}\n\n"
             f"You can use Reference above to rewrite the `{subsec.__class__.__name__}`.\n"
             f"You should Always use `{subsec.language}` as written language, "

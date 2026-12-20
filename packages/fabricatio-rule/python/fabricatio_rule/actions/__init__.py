@@ -1,1 +1,1 @@
-"""A module containing some builtin actins."""
+"""A module containing the builtin rule tree actions."""

@@ -61,7 +61,7 @@ class SubsectionCompose[CTX: SubsectionContext](Propose, ABC):
     ) -> ArticleSubsection:
         """Identity hook invoked on the composed subsection before it is written back to the context.
 
-        Subclasses that repair or annotate the prose — a ruleset pass, citation rewriting
+        Subclasses that repair or annotate the prose — a rule tree pass, citation rewriting
         — override this and return the subsection to store.
         """
         return subsection

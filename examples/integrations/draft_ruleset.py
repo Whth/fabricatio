@@ -1,4 +1,4 @@
-"""Demonstrate rule-based content generation — creating bilingual (English/Chinese) writing rulesets that enforce citation formatting conventions when writing academic articles."""
+"""Demonstrate rule tree construction — build citation-formatting rule trees from question and answer example pairs."""
 
 import asyncio
 from typing import TYPE_CHECKING
@@ -6,57 +6,76 @@ from typing import TYPE_CHECKING
 from fabricatio import Event, WorkFlow, logger
 from fabricatio import Role as RoleBase
 from fabricatio.capabilities import UseLLM
-from fabricatio_actions.actions import PersistentAll
 from fabricatio_core.models.task import Task
 from fabricatio_core.utils import ok
-from fabricatio_rule.actions.rules import DraftRuleSet
+from fabricatio_rule.actions.rules import BuildRuleTree
+from fabricatio_rule.models.rule import RubricExample
 
 if TYPE_CHECKING:
-    from fabricatio_rule.models.rule import RuleSet
+    from fabricatio_rule.models.rule import RuleTree
+
+_ENGLISH_EXAMPLES: list[RubricExample] = [
+    RubricExample(
+        question="How do I cite one article in our typst articles?",
+        good_answer="Type `#cite(<YanWindEnergy2018>)`; the bibtex key wrapped in `<` and `>` is compiled into a numeric citation such as `[1]` in the upper right corner of text.",
+        bad_answer="Write the author-year form as plain text, e.g. `(Yan Wind Energy et al., 2018)`, without any `#cite()` notation.",
+    ),
+    RubricExample(
+        question="How do I cite several articles that support the same sentence?",
+        good_answer="Stack multiple `#cite()` notations, e.g. `#cite(<YanWindEnergy2018>)#cite(<YanWindEnergy2019>)`, since one `#cite()` cites exactly one article.",
+        bad_answer="Pass a comma-separated list inside one `#cite()`, e.g. `#cite(<a>,<b>)`.",
+    ),
+]
+
+_CHINESE_EXAMPLES: list[RubricExample] = [
+    RubricExample(
+        question="在文章中如何引用单篇文献?",
+        good_answer="输入 `#cite(<YanWindEnergy2018>)`,被尖括号包裹的 bibtex 键会被编译为右上角的数字引用,例如文本旁的 [1]。",
+        bad_answer="直接以纯文本写出 `(作者, 年份)`,不使用任何 `#cite()` 标记。",
+    ),
+    RubricExample(
+        question="同一句话如何引用多篇文献?",
+        good_answer="叠加多个 `#cite()` 标记,例如 `#cite(<YanWindEnergy2018>)#cite(<YanWindEnergy2019>)`,因为每个 `#cite()` 只能引用一篇文献。",
+        bad_answer="在一个 `#cite()` 内写入逗号分隔的多个键,例如 `#cite(<a>,<b>)`。",
+    ),
+]
 
 
 class Role(RoleBase, UseLLM):
-    """A researcher role with LLM capability for drafting writing rulesets."""
+    """A researcher role with LLM capability for building writing rule trees."""
 
 
 async def main() -> None:
-    """Demonstrate ruleset generation: define citation formatting rules in both English and Chinese, use DraftRuleSet actions to produce structured RuleSet objects, and persist them for later use."""
+    """Build English and Chinese citation rule trees from example pairs, then delegate a task for them."""
     Role.with_bio(
         name="Undergraduate Researcher",
     ).subscribe(
         Event.quick_instantiate(ns := "article"),
         WorkFlow(
-            name="write ruleset",
-            description="Generate a draft ruleset for article.",
+            name="write rule trees",
+            description="Build citation-formatting rule trees from example pairs.",
             steps=(
-                DraftRuleSet(
-                    ruleset_requirement="1.when try to use an article as reference cited in our article, you should obey the format like `(author1, author2 et al., YYYY)#cite(<bibtex_cite_key>)`\n"
-                    "2.we use typst to generate numeric citation. For example, for an article whose `bibtex_key` is `YanWindEnergy2018`, you can create a numeric citation by typing `#cite(<YanWindEnergy2018>)`(note that `bibtex_key` with `<` and `>` wrapped is needed), those notations could automatically be processed and output by compiler as a numeric citation like `[1]` in the upper right corner of text.\n"
-                    "3.in addition, since `#cite()` can ONLY cite ONE article at once, we need use multiple `#cite()` notations to cite multiple articles, for example, there are three articles whose `bibtex_key` are `YanWindEnergy2018`, `YanWindEnergy2019`, `YanWindEnergy2020, you can cite them three as numeric citation by typing `#cite(<YanWindEnergy2018>)#cite(<YanWindEnergy2019>)#cite(<YanWindEnergy2020>)` those notations could automatically be processed and output by compiler as a numeric citation like `[1,2,3]` in the upper right corner of text.\n"
-                    "4.to cover more references, we usually cite more than one articles that have similar opinions in a single sentence if possible.\n"
-                    "5.when using `#cite()` notation, you must be aware of the cite key should be wrapped by `<` and `>`, compiler wont let it pass compilation otherwise.",
-                    rule_count=5,
-                    output_key="en_ruleset",
+                BuildRuleTree(
+                    tree_name="en_citation_rules",
+                    tree_description="Criteria for typst numeric citations in English.",
+                    examples=_ENGLISH_EXAMPLES,
+                    output_key="en_rule_tree",
                 ),
-                DraftRuleSet(
-                    ruleset_requirement="1. 当在文章中引用其他文章作为参考文献时, 应遵循`(作者1, 作者2等, 年份)#cite(<bibtex_cite_key>)`的格式进行标注。\n"
-                    "2. 我们使用Typst生成数字引用格式。例如, 对于BibTeX键为`YanWindEnergy2018`的文献, 可通过输入`#cite(<YanWindEnergy2018>)`创建数字引用(注意:BibTeX键必须用尖括号`<`和`>`包裹)。这些标记会被编译器自动处理并输出为右上角的数字引用格式, 例如文本旁的[1]。\n"
-                    "3. 此外, 由于`#cite()`每次只能引用单一文献, 需通过叠加多个`#cite()`标记实现多文献引用。例如, 若需引用三个BibTeX键分别为`YanWindEnergy2018`、`YanWindEnergy2019`和`YanWindEnergy2020`的文献, 应输入`#cite(<YanWindEnergy2018>)#cite(<YanWindEnergy2019>)#cite(<YanWindEnergy2020>)`, 编译后将呈现为[1,2,3]的右上角数字引用格式。\n"
-                    "4. 为增加参考文献的覆盖率, 我们通常建议在可能的情况下, 将多个观点相似的文献合并引用于同一句子中。"
-                    "5. 使用`#cite()`时需注意:BibTeX键必须用尖括号`<`和`>`包裹, 否则编译器将拒绝通过编译。",
-                    rule_count=5,
-                    output_key="zh_ruleset",
+                BuildRuleTree(
+                    tree_name="zh_citation_rules",
+                    tree_description="Criteria for typst numeric citations in Chinese.",
+                    examples=_CHINESE_EXAMPLES,
+                    output_key="zh_rule_tree",
                 ),
-                PersistentAll(persist_dir="persistent"),
             ),
         ),
     ).configure(
         llm_max_completion_tokens=8190,
     )
 
-    proposed_task: Task[RuleSet] = Task(name="write an ruleset")
-    ruleset = ok(await proposed_task.delegate(ns), "Failed to generate ruleset")
-    logger.info(f"The rule is: \n{ruleset.display()}")
+    proposed_task: Task[RuleTree] = Task(name="write a rule tree")
+    rule_tree = ok(await proposed_task.delegate(ns), "Failed to build rule tree")
+    logger.info(f"The rule tree is: \n{rule_tree.model_dump_json(indent=2)}")
 
 
 if __name__ == "__main__":

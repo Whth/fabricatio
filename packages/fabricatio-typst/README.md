@@ -186,7 +186,7 @@ The actions below are the run's side utilities:
 |---|---|
 | `LoadArticle` | Load a complete article from outline + Typst code |
 | `ExtractOutlineFromRaw` | Parse an outline from raw text |
-| `FixIntrospectedErrors` | Repair the errors an outline's own checks report, against a ruleset |
+| `FixIntrospectedErrors` | Repair the errors an outline's own checks report, against a rule tree |
 | `WriteChapterSummary` | Write summaries for each chapter |
 | `WriteResearchContentSummary` | Write a research content summary |
 
@@ -278,7 +278,7 @@ print(cxt["task_output"])  # Path("article.typ")
 
 Optional for the staged pipeline:
 
-- `fabricatio-improve`, `fabricatio-rule` — the ruleset-driven repair pass (`CensoredSubsectionRepair`)
+- `fabricatio-rule` — the rule-tree-driven repair pass (`CensoredSubsectionRepair`)
 
 Optional for RAG features:
 

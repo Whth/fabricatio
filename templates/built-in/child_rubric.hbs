@@ -1,0 +1,28 @@
+----- Start of the Parent Criterion -----
+{{parent_title}}: {{parent_description}}
+----- End of the Parent Criterion -----
+----- Start of the Question -----
+{{question}}
+----- End of the Question -----
+{{#if good_answer}}----- Start of the Good Answer -----
+{{good_answer}}
+----- End of the Good Answer -----
+{{/if}}
+{{#if bad_answer}}----- Start of the Bad Answer -----
+{{bad_answer}}
+----- End of the Bad Answer -----
+{{/if}}
+
+# Task
+Decompose the Parent Criterion into child rubric criteria: each child sharpens one narrower sub-area of the parent's objective, using the Question and the answers as evidence of what the sub-areas are.
+
+# Requirements for every child criterion
+- Sub-scope: the Parent Criterion is the base; a child may only narrow it, never restate it and never introduce a different objective.
+- Atomic: each child checks exactly one requirement.
+- Binary-judgeable: phrase each child as a testable statement that a judge can answer yes/no about without opinion.
+- Grounded: the Good Answer must satisfy every child and the Bad Answer must fail it.
+- Concrete: no vague wording without an observable referent.
+- Language: write every criterion in the same language as the Question ("{{lang question}}").
+
+# Output
+Propose as many child criteria as the parent decomposes into; each must be independently judgeable.

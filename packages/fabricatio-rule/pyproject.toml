@@ -11,10 +11,8 @@ requires-python = ">=3.12,<3.15"
 
 dependencies = [
     "fabricatio-core",
-    "fabricatio-improve",
-    "fabricatio-judge",
-    "fabricatio-capabilities"
-
+    "fabricatio-capabilities",
+    "fabricatio-actions"
 ]
 
 [build-system]
@@ -26,9 +24,8 @@ sources = ["python"]
 
 [tool.uv.sources]
 fabricatio-core = { workspace = true }
-fabricatio-improve = { workspace = true }
-fabricatio-judge = { workspace = true }
 fabricatio-capabilities = { workspace = true }
+fabricatio-actions = { workspace = true }
 fabricatio-mock = { workspace = true }
 
 [[tool.uv.index]]

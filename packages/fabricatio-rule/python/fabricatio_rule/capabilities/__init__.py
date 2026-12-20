@@ -1,4 +1,6 @@
-"""This module contains capabilities related to rule enforcement and validation.
+"""This module contains capabilities for rule tree extraction, checking, and censoring.
 
-It provides functions and classes for checking, applying, and managing rules within the fabricatio-rule system.
+It provides `RubricExtraction` (rubric-as-critic extraction and incremental tree
+building), `RuleCheck` (breadth-first checking through the Jev evaluation model), and
+`Censor` (check-and-correct against a rule tree).
 """

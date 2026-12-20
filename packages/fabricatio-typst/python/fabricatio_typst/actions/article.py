@@ -20,7 +20,7 @@ from fabricatio_core.models.task import Task
 from fabricatio_core.rust import PLAN, TASK, TEMPLATE_MANAGER, detect_language, word_count
 from fabricatio_core.utils import ok
 from fabricatio_rule.capabilities.censor import Censor
-from fabricatio_rule.models.rule import RuleSet
+from fabricatio_rule.models.rule import RuleTree
 from fabricatio_tool.fs import dump_text
 from more_itertools import filter_map
 from pydantic import Field
@@ -401,15 +401,15 @@ class FixIntrospectedErrors(Action, Censor):
     output_key: str = "introspected_errors_fixed_outline"
     """The key of the output data."""
 
-    ruleset: RuleSet | None = None
-    """The ruleset to use to fix the introspected errors."""
+    rule_tree: RuleTree | None = None
+    """The rule tree to use to fix the introspected errors."""
     max_error_count: int | None = None
     """The maximum number of errors to fix."""
 
     async def _execute(
         self,
         article_outline: ArticleOutline,
-        intro_fix_ruleset: RuleSet | None = None,
+        intro_fix_rule_tree: RuleTree | None = None,
         **_,
     ) -> ArticleOutline | None:
         counter = 0
@@ -420,7 +420,7 @@ class FixIntrospectedErrors(Action, Censor):
             corrected = ok(
                 await self.censor_obj(
                     article_outline,
-                    ruleset=ok(intro_fix_ruleset or self.ruleset, "No ruleset provided"),
+                    tree=ok(intro_fix_rule_tree or self.rule_tree, "No rule tree provided"),
                     reference=f"{article_outline.display()}\n # Fatal Error of the Original Article Outline\n{pack}",
                 ),
                 "Could not correct the component.",

@@ -1,116 +1,99 @@
-"""Module for censoring objects and strings based on provided rulesets.
-
-This module includes the Censor class which inherits from both Correct and Check classes.
-It provides methods to censor objects and strings by first checking them against a ruleset and then correcting them if necessary.
-"""
+"""Censoring objects and strings against a rule tree: check, then correct what it rejects."""
 
 from abc import ABC
 from typing import Unpack
 
 from fabricatio_capabilities.models.generic import ProposedUpdateAble
-from fabricatio_capabilities.models.kwargs_types import ReferencedKwargs
+from fabricatio_core.capabilities.propose import Propose
 from fabricatio_core.journal import logger
 from fabricatio_core.models.generic import SketchedAble
-from fabricatio_core.utils import no_default
-from fabricatio_improve.capabilities.correct import Correct
-from fabricatio_improve.models.improve import Improvement
+from fabricatio_core.models.kwargs_types import EvaluationKwargs
+from fabricatio_core.rust import TEMPLATE_MANAGER
 
-from fabricatio_rule.capabilities.check import Check
-from fabricatio_rule.models.rule import RuleSet
+from fabricatio_rule.capabilities.check import RuleCheck
+from fabricatio_rule.config import rule_config
+from fabricatio_rule.models.rule import CheckResult, RuleTree
 
 
-class Censor(Correct, Check, ABC):
-    """Class to censor objects and strings based on provided rulesets.
+class Censor(RuleCheck, Propose, ABC):
+    """Censors objects and strings by checking them against a rule tree and correcting violations.
 
-    Inherits from both Correct and Check classes.
-    Provides methods to censor objects and strings by first checking them against a ruleset and then correcting them if necessary.
-
+    The check runs through `RuleCheck.check_tree` (the Jev evaluation model). When the
+    tree is satisfied the value passes through untouched; otherwise the LLM is asked to
+    produce a corrected value guided by the check's concatenated instruction and an
+    optional reference. Every method returns None when the correction itself fails.
     """
 
+    def _correction_prompt(self, original: str, result: CheckResult, reference: str) -> str:
+        """Renders the correction prompt from the original text, the violated rubrics, and the reference."""
+        return TEMPLATE_MANAGER.render_template(
+            rule_config.censor_correction_template,
+            {"original": original, "instruction": result.instruction, "reference": reference},
+        )
+
     async def censor_obj[M: SketchedAble](
-        self,
-        obj: M,
-        ruleset: RuleSet,
-        **kwargs: Unpack[ReferencedKwargs[M]],
+        self, obj: M, tree: RuleTree, *, reference: str = "", **kwargs: Unpack[EvaluationKwargs]
     ) -> M | None:
-        """Censors an object based on the provided ruleset.
+        """Censors an object against a rule tree.
+
+        The object is converted to text and checked; when no criterion is violated the
+        original object is returned, otherwise the LLM proposes a corrected object
+        guided by the violated rubrics and the reference.
 
         Args:
-            obj (M): The object to be censored.
-            ruleset (RuleSet): The ruleset to apply for censoring.
-            **kwargs: Additional keyword arguments to be passed to the check and correct methods.
+            obj: The object to check and correct.
+            tree: The rule tree to check against.
+            reference: Optional reference text guiding the correction.
+            **kwargs: Routing and cache parameters for the evaluation and correction calls.
 
         Returns:
-            Optional[M]: The censored object if corrections were made, otherwise None.
-
-        Note:
-            This method first checks the object against the ruleset and then corrects it if necessary.
+            The unchanged or corrected object, or None when the correction fails.
         """
-        imp = await self.check_obj(obj, ruleset, **no_default(kwargs))
-        if imp is None:
-            return None
-        if not imp:
-            logger.info(f"No improvement found for `{obj.__class__.__name__}`.")
+        text = obj.display()
+        result = await self.check_tree(tree, text, **kwargs)
+        if not result.violated:
+            logger.info(f"No criterion violated; `{type(obj).__name__}` passes the tree as is.")
             return obj
-        logger.info(f"Generated {len(imp)} improvement(s) for `{obj.__class__.__name__}")
-        return await self.correct_obj(obj, Improvement.gather(*imp), **kwargs)
-
-    async def censor_string(
-        self,
-        input_text: str,
-        ruleset: RuleSet,
-        **kwargs: Unpack[ReferencedKwargs[str]],
-    ) -> str | None:
-        """Censors a string based on the provided ruleset.
-
-        Args:
-            input_text (str): The string to be censored.
-            ruleset (RuleSet): The ruleset to apply for censoring.
-            **kwargs: Additional keyword arguments to be passed to the check and correct methods.
-
-        Returns:
-            Optional[str]: The censored string if corrections were made, otherwise None.
-
-        Note:
-            This method first checks the string against the ruleset and then corrects it if necessary.
-        """
-        imp = await self.check_string(input_text, ruleset, **no_default(kwargs))
-        if imp is None:
-            logger.warn(f"Censor failed for string:\n{input_text}")
-            return None
-        if not imp:
-            logger.info("No improvement found for string.")
-            return input_text
-        logger.info(f"Generated {len(imp)} improvement(s) for string.")
-        return await self.correct_string(input_text, Improvement.gather(*imp), **kwargs)
+        logger.info(f"`{type(obj).__name__}` violates {len(result.violated)} criterion/criteria; correcting.")
+        return await self.propose(obj.__class__, self._correction_prompt(text, result, reference), **kwargs)
 
     async def censor_obj_inplace[M: ProposedUpdateAble](
-        self,
-        obj: M,
-        ruleset: RuleSet,
-        **kwargs: Unpack[ReferencedKwargs[M]],
+        self, obj: M, tree: RuleTree, *, reference: str = "", **kwargs: Unpack[EvaluationKwargs]
     ) -> M | None:
-        """Censors an object in-place based on the provided ruleset.
-
-        This method modifies the object directly if corrections are needed.
+        """Censors an object in place: proposes a correction and updates the object from it.
 
         Args:
-            obj (M): The object to be censored.
-            ruleset (RuleSet): The ruleset to apply for censoring.
-            **kwargs: Additional keyword arguments to be passed to the check and correct methods.
+            obj: The object to check and correct in place.
+            tree: The rule tree to check against.
+            reference: Optional reference text guiding the correction.
+            **kwargs: Routing and cache parameters for the evaluation and correction calls.
 
         Returns:
-            Optional[M]: The censored object if corrections were made, otherwise None.
-
-        Note:
-            This method first checks the object against the ruleset and then corrects it in-place if necessary.
+            The updated object, the unchanged object when the tree is satisfied, or
+            None when the correction fails.
         """
-        imp = await self.check_obj(obj, ruleset, **no_default(kwargs))
-        if imp is None:
-            logger.warn(f"Censor failed for `{obj.__class__.__name__}`")
+        corrected = await self.censor_obj(obj, tree, reference=reference, **kwargs)
+        if corrected is None:
             return None
-        if not imp:
-            logger.info(f"No improvement found for `{obj.__class__.__name__}`.")
-            return obj
-        logger.info(f"Generated {len(imp)} improvement(s) for `{obj.__class__.__name__}")
-        return await self.correct_obj_inplace(obj, improvement=Improvement.gather(*imp), **kwargs)
+        obj.update_from(corrected)
+        return obj
+
+    async def censor_string(
+        self, input_text: str, tree: RuleTree, *, reference: str = "", **kwargs: Unpack[EvaluationKwargs]
+    ) -> str | None:
+        """Censors a string against a rule tree.
+
+        Args:
+            input_text: The text to check and correct.
+            tree: The rule tree to check against.
+            reference: Optional reference text guiding the correction.
+            **kwargs: Routing and cache parameters for the evaluation and correction calls.
+
+        Returns:
+            The input unchanged when no criterion is violated, otherwise the corrected
+            text, or None when the correction fails.
+        """
+        result = await self.check_tree(tree, input_text, **kwargs)
+        if not result.violated:
+            return input_text
+        return await self.ageneric_string(self._correction_prompt(input_text, result, reference), **kwargs)
