@@ -6,10 +6,12 @@ Design decisions (per the overhaul spec):
   template when re-prompting after a fully rejected round) and proposes candidates as
   `RubricCandidate` models. Each candidate carries a provisional weight of 1.0; the
   caller fixes weights when attaching.
-- **Jev critic gate** — `evaluate_verdict` on the example: the good answer must be
-  judged satisfied (True) and the bad answer judged unsatisfied (False); candidates
-  failing either side are dropped. Nothing passing triggers a revision round
-  (`rule_config.rubric_revision_template`) up to `rule_config.max_extraction_rounds`.
+- **Critic gate** — `judge_verdict` on the example: the good answer must be judged
+  satisfied (True) and the bad answer judged unsatisfied (False); candidates failing
+  either side are dropped. Verdicts go through the evaluation route (e.g. Jev) or an
+  ordinary LLM judge, per `rule_config.judge_backend` (see `capabilities.judge`).
+  Nothing passing triggers a revision round (`rule_config.rubric_revision_template`)
+  up to `rule_config.max_extraction_rounds`.
 - **Merge** — a proposed criterion whose embedding cosine similarity to an existing
   child is at or above `DUPLICATE_SIMILARITY` is merged into that child (the earliest
   phrasing survives; the duplicate is dropped) instead of adding a second node.
@@ -33,13 +35,13 @@ from abc import ABC
 from collections.abc import Sequence
 from typing import Unpack
 
-from fabricatio_core.capabilities.evaluate import UseEvaluation
 from fabricatio_core.capabilities.propose import Propose
 from fabricatio_core.capabilities.usages import UseEmbedding
 from fabricatio_core.journal import logger
 from fabricatio_core.models.kwargs_types import EvaluationKwargs
 from fabricatio_core.rust import TEMPLATE_MANAGER
 
+from fabricatio_rule.capabilities.judge import RuleJudge
 from fabricatio_rule.config import rule_config
 from fabricatio_rule.models.rule import RubricCandidates, RubricExample, RubricGroup, RuleNode, RuleTree
 
@@ -112,7 +114,7 @@ def _rebalance(parent: RuleNode) -> None:
 
 
 def _criterion_field(description: str, question: str) -> str:
-    """Builds the yes/no question the Jev model judges an answer against."""
+    """Builds the yes/no question the critic judge answers about an answer."""
     return (
         f"Does an answer to the question below satisfy the criterion?\nCriterion: {description}\nQuestion: {question}"
     )
@@ -147,12 +149,13 @@ def _first_duplicate(pool: list[RuleNode], pool_vectors: list[list[float]], vect
     return None
 
 
-class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
+class RubricExtraction(Propose, UseEmbedding, RuleJudge, ABC):
     """Extracts atomic rubric criteria from question/answer examples and grows a weighted rule tree.
 
     The extraction is rubric-as-critic: the LLM proposes criteria from a question plus
-    its good and/or bad answer, and the Jev evaluation model gates every candidate
-    (good ⇒ satisfied, bad ⇒ not satisfied). The tree is modified constantly — criteria
+    its good and/or bad answer, and the critic judge gates every candidate (good ⇒
+    satisfied, bad ⇒ not satisfied) — through the evaluation route or an ordinary LLM
+    judge, per `rule_config.judge_backend`. The tree is modified constantly — criteria
     are attached under their parent (always a sub-scope of it), duplicates are merged,
     weights are rebalanced, and nodes split downward when their children overflow.
     """
@@ -165,7 +168,7 @@ class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
         send_to: str | None = None,
         **kwargs: Unpack[EvaluationKwargs],
     ) -> list[RuleNode] | None:
-        """Proposes rubric criteria for one example pair and gates each with the Jev model.
+        """Proposes rubric criteria for one example pair and gates each with the critic judge.
 
         Runs Propose-Evaluate-Revise: candidates are proposed from the extraction
         template, gated (the good answer must satisfy, the bad answer must fail), and
@@ -248,7 +251,7 @@ class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
 
         The parent stays the base: every child sharpens one sub-area of the parent's
         objective. Children are proposed from `rule_config.child_rubric_template`,
-        gated by the Jev model against the examples, merged and attached, then the node
+        gated by the critic judge against the examples, merged and attached, then the node
         is rebalanced and split on overflow.
 
         Args:
@@ -295,7 +298,7 @@ class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
     async def _gate_all(
         self, candidates: list[RuleNode], example: RubricExample, **kwargs: Unpack[EvaluationKwargs]
     ) -> tuple[list[RuleNode], list[str]]:
-        """Splits candidates into those the Jev gate accepts and those it rejects."""
+        """Splits candidates into those the critic gate accepts and those it rejects."""
         accepted: list[RuleNode] = []
         rejected: list[str] = []
         for candidate in candidates:
@@ -308,16 +311,16 @@ class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
     async def _passes_critic_gate(
         self, node: RuleNode, example: RubricExample, **kwargs: Unpack[EvaluationKwargs]
     ) -> bool:
-        """Runs the Jev critic gate: the good answer must satisfy, the bad answer must fail."""
+        """Runs the critic gate: the good answer must satisfy, the bad answer must fail."""
         field = _criterion_field(node.description, example.question)
         affirm = f"An answer that satisfies: {node.description}"
         deny = f"An answer that fails: {node.description}"
-        if example.good_answer is not None and not await self.evaluate_verdict(
+        if example.good_answer is not None and not await self.judge_verdict(
             state=example.good_answer, field=field, affirm_case=affirm, deny_case=deny, **kwargs
         ):
             return False
         if example.bad_answer is not None:
-            return not await self.evaluate_verdict(
+            return not await self.judge_verdict(
                 state=example.bad_answer, field=field, affirm_case=affirm, deny_case=deny, **kwargs
             )
         return True

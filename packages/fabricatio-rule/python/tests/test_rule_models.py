@@ -95,6 +95,7 @@ class TestRuleConfig:
         assert cfg.censor_correction_template == "built-in/censor_correction"
         assert cfg.node_size == 4
         assert cfg.max_extraction_rounds == 3
+        assert cfg.judge_backend == "auto"
 
     def test_singleton(self) -> None:
         """The module singleton is a RuleConfig instance."""

@@ -1,8 +1,18 @@
 """Module containing configuration classes for fabricatio-rule."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 from fabricatio_core import CONFIG
+
+JudgeBackend = Literal["auto", "evaluation", "llm"]
+"""Which route answers a rubric verdict.
+
+- `"evaluation"` — only the evaluation route (`UseEvaluation.evaluate_verdict`, e.g. Jev);
+- `"llm"` — only an ordinary LLM completion (`UseLLM.ajudge`);
+- `"auto"` — the evaluation route when an evaluation group is configured, otherwise (or when
+  the evaluation call fails) the LLM judge.
+"""
 
 
 @dataclass
@@ -14,7 +24,7 @@ class RuleConfig:
     """Template that proposes atomic rubric criteria from a question and its good/bad answers."""
 
     rubric_revision_template: str = "built-in/rubric_revision"
-    """Template that re-prompts the extractor after the Jev gate rejected every candidate."""
+    """Template that re-prompts the extractor after the critic gate rejected every candidate."""
 
     child_rubric_template: str = "built-in/child_rubric"
     """Template that proposes sub-scope child criteria under an existing node."""
@@ -31,6 +41,9 @@ class RuleConfig:
 
     max_extraction_rounds: int = 3
     """Maximum propose-evaluate-revise rounds spent per example pair."""
+
+    judge_backend: JudgeBackend = "auto"
+    """Route that answers rubric verdicts: `"auto"`, `"evaluation"` (e.g. Jev), or `"llm"`."""
 
 
 rule_config = CONFIG.load("rule", RuleConfig)

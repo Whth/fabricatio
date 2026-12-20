@@ -18,7 +18,8 @@ from fabricatio_rule.models.rule import CheckResult, RuleTree
 class Censor(RuleCheck, Propose, ABC):
     """Censors objects and strings by checking them against a rule tree and correcting violations.
 
-    The check runs through `RuleCheck.check_tree` (the Jev evaluation model). When the
+    The check runs through `RuleCheck.check_tree` (the configured judge backend:
+    evaluation route or ordinary LLM). When the
     tree is satisfied the value passes through untouched; otherwise the LLM is asked to
     produce a corrected value guided by the check's concatenated instruction and an
     optional reference. Every method returns None when the correction itself fails.

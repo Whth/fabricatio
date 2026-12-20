@@ -494,7 +494,7 @@ Apply structured rules to content.
             ),
         )
 
-        # Checking walks the tree breadth-first through the Jev model; a violated
+        # Checking walks the tree breadth-first through the verdict route (evaluation model or LLM); a violated
         # text is rewritten guided by the concatenated violated rubrics
         result = await role.censor_string("Some <script>alert('xss')</script> text", tree)
         print(f"Processed: {result}")

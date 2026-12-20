@@ -1,13 +1,13 @@
-"""BFS checking of an answer against a weighted rule tree through the Jev evaluation model."""
+"""BFS checking of an answer against a weighted rule tree through the configured judge backend."""
 
 import asyncio
 from abc import ABC
 from typing import Unpack
 
-from fabricatio_core.capabilities.evaluate import UseEvaluation
 from fabricatio_core.models.generic import Display, WithBriefing
 from fabricatio_core.models.kwargs_types import EvaluationKwargs
 
+from fabricatio_rule.capabilities.judge import RuleJudge
 from fabricatio_rule.models.rule import CheckResult, RuleNode, RuleTree
 
 _NO_VIOLATION_INSTRUCTION = "The answer satisfies every rubric criterion of the tree; no correction is required."
@@ -36,8 +36,12 @@ def _instruction(violated: list[RuleNode]) -> str:
     return f"{_INSTRUCTION_HEADER}\n{bullets}"
 
 
-class RuleCheck(UseEvaluation, ABC):
-    """Checks a text against a rule tree by asking the evaluation model every node's criterion."""
+class RuleCheck(RuleJudge, ABC):
+    """Checks a text against a rule tree by asking the judge every node's criterion.
+
+    The judge is the configured verdict backend (see `RuleJudge`): the evaluation route
+    (e.g. Jev) when one is configured, or an ordinary LLM judge.
+    """
 
     async def check_tree(self, tree: RuleTree, answer: str, **kwargs: Unpack[EvaluationKwargs]) -> CheckResult:
         """Checks an answer against every node of the tree, breadth-first.
@@ -50,7 +54,7 @@ class RuleCheck(UseEvaluation, ABC):
         Args:
             tree: The rule tree to check against.
             answer: The answer text to check.
-            **kwargs: Routing and cache parameters for the evaluation calls.
+            **kwargs: Routing and cache parameters for the verdict calls.
 
         Returns:
             A `CheckResult` holding the violated nodes, one concatenated instruction,
@@ -80,8 +84,8 @@ class RuleCheck(UseEvaluation, ABC):
         return await self.check_tree(tree, text, **kwargs)
 
     async def _verdict(self, node: RuleNode, answer: str, **kwargs: Unpack[EvaluationKwargs]) -> bool:
-        """Asks the evaluation model whether the answer satisfies one node's criterion."""
-        return await self.evaluate_verdict(
+        """Asks the judge whether the answer satisfies one node's criterion."""
+        return await self.judge_verdict(
             state=answer,
             field=f"Does the given answer satisfy the criterion?\nCriterion: {node.description}",
             affirm_case=f"An answer that satisfies: {node.description}",

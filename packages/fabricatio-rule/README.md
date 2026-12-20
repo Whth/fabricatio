@@ -7,7 +7,7 @@
 [![PyPI Downloads](https://static.pepy.tech/badge/fabricatio-rule)](https://pepy.tech/projects/fabricatio-rule)
 [![Build Tool: uv](https://img.shields.io/badge/built%20with-uv-orange)](https://github.com/astral-sh/uv)
 
-Weighted hierarchical rule trees, rubric-as-critic extraction, Jev-based checking, and check-then-correct enforcement for Fabricatio agents.
+Weighted hierarchical rule trees, rubric-as-critic extraction, evaluation- or LLM-based checking, and check-then-correct enforcement for Fabricatio agents.
 
 ## Installation
 
@@ -21,9 +21,9 @@ uv pip install fabricatio[rule]
 
 `fabricatio-rule` grows a weighted hierarchical rule tree (B-tree-like): every `RuleNode` is an atomic, binary-judgeable rubric criterion carrying a weight; the children weights sum to their parent's weight; the root carries weight 1.0; a node holds at most `node_size` children and splits **downward** when it overflows (same-scope children are regrouped under a new intermediate node and become grandchildren).
 
-Criteria are extracted from question/answer example pairs by the rubric-as-critic method: the LLM proposes atomic criteria, the **Jev** evaluation model gates every candidate on the example (the good answer must satisfy it, the bad answer must fail it), and fully rejected rounds are revised. The corpus is processed incrementally — one example per prompt — so 1000+ pairs stay feasible. A child rubric is always a **sub-scope** of its parent: the parent is the base and the child sharpens one sub-area of it.
+Criteria are extracted from question/answer example pairs by the rubric-as-critic method: the LLM proposes atomic criteria, the critic judge gates every candidate on the example (the good answer must satisfy it, the bad answer must fail it), and fully rejected rounds are revised. The judge is not tied to one service: verdicts come from the **evaluation route** (a dedicated judge model such as TypeSafe's **Jev**) or from an **ordinary LLM** completion (`ajudge`), selected by `judge_backend`. The corpus is processed incrementally — one example per prompt — so 1000+ pairs stay feasible. A child rubric is always a **sub-scope** of its parent: the parent is the base and the child sharpens one sub-area of it.
 
-Checking walks the tree breadth-first through the Jev model and collects **all** violated nodes into one concatenated instruction usable as LLM guidance. Built trees persist in a redistributable store (manifest + blake3-hashed tree files) that can be copied between machines and read anywhere.
+Checking walks the tree breadth-first through the configured judge backend (evaluation route or ordinary LLM) and collects **all** violated nodes into one concatenated instruction usable as LLM guidance. Built trees persist in a redistributable store (manifest + blake3-hashed tree files) that can be copied between machines and read anywhere.
 
 ## Key Types
 
@@ -41,10 +41,10 @@ Checking walks the tree breadth-first through the Jev model and collects **all**
 
 `from fabricatio_rule.capabilities.extract import RubricExtraction`
 
-An ABC mixin (`Propose`, `UseEmbedding`, `UseEvaluation`) that grows rule trees from example pairs:
+An ABC mixin (`Propose`, `UseEmbedding`, `RuleJudge`) that grows rule trees from example pairs:
 
 ```python
-class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
+class RubricExtraction(Propose, UseEmbedding, RuleJudge, ABC):
     async def extract_rubrics(
         self, example: RubricExample, *, parent: RuleNode | None = None, send_to: str | None = None, **kwargs
     ) -> list[RuleNode] | None: ...
@@ -59,20 +59,38 @@ class RubricExtraction(Propose, UseEmbedding, UseEvaluation, ABC):
     ) -> list[RuleNode] | None: ...
 ```
 
-- `extract_rubrics` proposes atomic criteria from the extraction template (with the parent's title/description when a parent is given), gates each candidate with `evaluate_verdict` (good ⇒ satisfied, bad ⇒ not satisfied), and re-prompts with failure feedback via the revision template for up to `max_extraction_rounds` rounds. Returned nodes carry provisional weights; the caller fixes them.
+- `extract_rubrics` proposes atomic criteria from the extraction template (with the parent's title/description when a parent is given), gates each candidate with `judge_verdict` (good ⇒ satisfied, bad ⇒ not satisfied), and re-prompts with failure feedback via the revision template for up to `max_extraction_rounds` rounds. Returned nodes carry provisional weights; the caller fixes them.
 - `build_tree` processes the corpus incrementally — one example per prompt: extract → merge/attach → rebalance → split on overflow — and returns the finished `RuleTree`.
 - `decompose_node` proposes sub-scope child criteria under an existing node, gates them, then merges, attaches, rebalances, and splits.
 
 Tree maintenance policies (documented in the module): duplicates merge by embedding cosine similarity (≥ 0.95 — the earliest phrasing survives); rebalancing splits the parent weight equally over its children (last child takes the residual) and rescales every descendant subtree; overflow splits group same-scope children (cosine ≥ 0.8) under generated intermediate nodes that weigh the sum of their children.
 
-### `RuleCheck` — BFS checking through Jev
+### `RuleJudge` — criterion verdicts, from the evaluation route or an ordinary LLM
+
+`from fabricatio_rule.capabilities.judge import RuleJudge`
+
+An ABC mixin (`UseEvaluation`, `UseLLM`) that answers one yes/no rubric criterion about a state. It is **not** locked to Jev — an ordinary LLM completion answers the same question well:
+
+```python
+class RuleJudge(UseEvaluation, UseLLM, ABC):
+    async def judge_verdict(
+        self, state: str, field: str, *, affirm_case: str | None = None, deny_case: str | None = None, **kwargs
+    ) -> bool: ...
+```
+
+- **evaluation** — `evaluate_verdict` on the evaluation route (a dedicated judge service, e.g. TypeSafe's Jev over the System One API).
+- **llm** — `ajudge` on the completion route: the configured LLM returns a JSON boolean produced from the `make_judgment` template.
+
+`[ext.rule] judge_backend` picks the route: `"evaluation"` (evaluation route only), `"llm"` (ordinary LLM only), or `"auto"` (default: the evaluation route when an evaluation group is configured on the role or in `[evaluation] send_to`, otherwise — or when the evaluation call fails — the LLM judge).
+
+### `RuleCheck` — BFS checking
 
 `from fabricatio_rule.capabilities.check import RuleCheck`
 
-An ABC mixin (`UseEvaluation`):
+An ABC mixin (`RuleJudge`):
 
 ```python
-class RuleCheck(UseEvaluation, ABC):
+class RuleCheck(RuleJudge, ABC):
     async def check_tree(self, tree: RuleTree, answer: str, **kwargs) -> CheckResult: ...
     async def check_obj(self, tree: RuleTree, obj: M, **kwargs) -> CheckResult: ...
 ```
@@ -142,17 +160,19 @@ group_rubric_template = "built-in/group_rubric"
 censor_correction_template = "built-in/censor_correction"
 node_size = 4
 max_extraction_rounds = 3
+judge_backend = "auto"
 ```
 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `rubric_extraction_template` | `str` | `"built-in/rubric_extraction"` | Template that proposes atomic rubric criteria from a question and its good/bad answers. |
-| `rubric_revision_template` | `str` | `"built-in/rubric_revision"` | Template that re-prompts the extractor after the Jev gate rejected every candidate. |
+| `rubric_revision_template` | `str` | `"built-in/rubric_revision"` | Template that re-prompts the extractor after the critic gate rejected every candidate. |
 | `child_rubric_template` | `str` | `"built-in/child_rubric"` | Template that proposes sub-scope child criteria under an existing node. |
 | `group_rubric_template` | `str` | `"built-in/group_rubric"` | Template that names the common scope of children regrouped during a split. |
 | `censor_correction_template` | `str` | `"built-in/censor_correction"` | Template that asks the LLM to correct a text the rule tree rejected. |
 | `node_size` | `int` | `4` | Maximum number of children a rule node may hold before it splits downward. |
 | `max_extraction_rounds` | `int` | `3` | Maximum propose-evaluate-revise rounds spent per example pair. |
+| `judge_backend` | `"auto" \| "evaluation" \| "llm"` | `"auto"` | Route that answers rubric verdicts: the evaluation route (e.g. Jev), an ordinary LLM judge, or automatic (evaluation when configured, else LLM). |
 
 Access at runtime: `from fabricatio_rule.config import rule_config`.
 
@@ -200,7 +220,8 @@ fabricatio-rule/
 │   ├── capabilities/
 │   │   ├── check.py           # RuleCheck mixin
 │   │   ├── censor.py          # Censor mixin
-│   │   └── extract.py         # RubricExtraction mixin
+│   │   ├── extract.py         # RubricExtraction mixin
+│   │   └── judge.py           # RuleJudge mixin (evaluation route or LLM verdicts)
 │   ├── models/
 │   │   ├── rule.py            # RuleNode, RuleTree, RubricExample, CheckResult, proposal models
 │   │   └── store.py           # TreeManifestEntry, TreeStoreManifest
@@ -211,7 +232,9 @@ fabricatio-rule/
     ├── test_rule_extract.py
     ├── test_rule_check.py
     ├── test_rule_actions.py
-    └── test_rule_store.py
+    ├── test_rule_judge.py
+    ├── test_rule_store.py
+    └── test_rule_models.py
 ```
 
 ## Dependencies
