@@ -1,9 +1,8 @@
 """A collection of utility functions for the fabricatio package."""
 
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from enum import IntEnum, StrEnum
 from typing import (
-    Any,
     Literal,
     Unpack,
     cast,
@@ -22,7 +21,11 @@ def override_kwargs[T: ValidateKwargs](kwargs: T, **overrides: Unpack[T]) -> T: 
 def override_kwargs[T: LLMKwargs](kwargs: T, **overrides: Unpack[T]) -> T: ...
 
 
-def override_kwargs[T: dict[str, Any]](kwargs: T, **overrides: Unpack[T]) -> T:
+@overload
+def override_kwargs[T: Mapping[str, object]](kwargs: T, **overrides: Unpack[T]) -> T: ...
+
+
+def override_kwargs[T: Mapping[str, object]](kwargs: T, **overrides: Unpack[T]) -> T:
     """Override the values in kwargs with the provided overrides."""
     new_kwargs = dict(kwargs.items())
     new_kwargs.update(overrides)
@@ -33,7 +36,11 @@ def override_kwargs[T: dict[str, Any]](kwargs: T, **overrides: Unpack[T]) -> T:
 def fallback_kwargs[T: ValidateKwargs](kwargs: T, **fallbacks: Unpack[T]) -> T: ...
 
 
-def fallback_kwargs[T: dict[str, Any]](kwargs: T, **fallbacks: Unpack[T]) -> T:
+@overload
+def fallback_kwargs[T: Mapping[str, object]](kwargs: T, **fallbacks: Unpack[T]) -> T: ...
+
+
+def fallback_kwargs[T: Mapping[str, object]](kwargs: T, **fallbacks: Unpack[T]) -> T:
     """Fallback the values in kwargs with the provided fallbacks."""
     new_kwargs = dict(kwargs.items())
     new_kwargs.update({k: v for k, v in fallbacks.items() if k not in new_kwargs})
