@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Unpack
 
-from fabricatio_core.utils import first_available
+from fabricatio_core.utils import fallback_kwargs
 
 from fabricatio_comfyui.clients.controlnet import ComfyUIControlNet
 from fabricatio_comfyui.clients.graphs import ComfyUIGraphs
@@ -83,7 +83,8 @@ class ComfyUIGeneration(ComfyUIGraphs, ComfyUIControlNet, ComfyUIQueue):
             checkpoint=self._resolve_checkpoint(kwargs.get("checkpoint")),
             loras=kwargs.get("loras"),
         )
-        size_mp = first_available((kwargs.get("mp"), comfyui_config.mp), raise_exception=False)
+        kwargs = fallback_kwargs(kwargs, mp=comfyui_config.mp)
+        size_mp = kwargs.get("mp")
         if size_mp is not None:
             template.with_target_mp(size_mp, image_size=await self._image_dimensions(image))
         if isinstance(image, Path):

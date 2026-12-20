@@ -38,6 +38,19 @@ class ControlNetSpec(BaseModel):
             raise ValueError(f"start_percent ({self.start_percent}) must not exceed end_percent ({self.end_percent})")
         return self
 
+    @classmethod
+    def from_kwargs(
+        cls,
+        *,
+        controlnet_model: str | None = None,
+        controlnet_image: str | Path | None = None,
+        controlnet_strength: float | None = None,
+        **_ignored: object,
+    ) -> Self | None:
+        """Instantiate from ControlNet kwargs; ``None`` when every knob is unset."""
+        spec = cls(model=controlnet_model, image=controlnet_image, strength=controlnet_strength)
+        return None if spec.is_empty else spec
+
     @property
     def is_empty(self) -> bool:
         """Whether no ControlNet field is set."""

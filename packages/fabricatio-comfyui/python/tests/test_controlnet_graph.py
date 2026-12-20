@@ -31,6 +31,26 @@ class TestControlNetSpec:
         """A default spec has no fields set."""
         assert ControlNetSpec().is_empty
 
+    def test_from_kwargs_builds_spec(self) -> None:
+        """ControlNet kwargs unpack directly into a populated spec."""
+        spec = ControlNetSpec.from_kwargs(
+            controlnet_model="openpose.safetensors",
+            controlnet_image=Path("pose.png"),
+            controlnet_strength=0.5,
+        )
+        assert spec is not None
+        assert (spec.model, spec.image, spec.strength) == ("openpose.safetensors", Path("pose.png"), 0.5)
+
+    def test_from_kwargs_all_unset_returns_none(self) -> None:
+        """All-unset kwargs produce no spec."""
+        assert ControlNetSpec.from_kwargs() is None
+
+    def test_from_kwargs_ignores_unrelated_keys(self) -> None:
+        """Broader kwargs namespaces unpack without raising."""
+        spec = ControlNetSpec.from_kwargs(controlnet_model="openpose.safetensors", checkpoint="model.safetensors")
+        assert spec is not None
+        assert spec.model == "openpose.safetensors"
+
     @pytest.mark.parametrize(
         "values",
         [

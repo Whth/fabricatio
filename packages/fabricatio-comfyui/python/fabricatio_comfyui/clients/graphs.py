@@ -2,7 +2,7 @@
 
 from typing import Unpack
 
-from fabricatio_core.utils import first_available
+from fabricatio_core.utils import fallback_kwargs, ok
 
 from fabricatio_comfyui.config import comfyui_config
 
@@ -46,17 +46,18 @@ class ComfyUIGraphs:
     def _anima_template(
         self, *, checkpoint: str | None = None, clip: str | None = None, vae: str | None = None, loras: _Loras
     ) -> AnimaGraph:
-        checkpoint_name = checkpoint or comfyui_config.checkpoint or comfyui_config.anima_checkpoint
-        if checkpoint_name is None:
-            raise ValueError(
-                "generate_anima needs a checkpoint: pass checkpoint= or set [ext.comfyui] checkpoint or anima_checkpoint"
-            )
-        clip_name = clip or comfyui_config.anima_clip
-        if clip_name is None:
-            raise ValueError("generate_anima needs a CLIP: pass clip= or set [ext.comfyui] anima_clip")
-        vae_name = vae or comfyui_config.anima_vae
-        if vae_name is None:
-            raise ValueError("generate_anima needs a VAE: pass vae= or set [ext.comfyui] anima_vae")
+        checkpoint_name = ok(
+            checkpoint or comfyui_config.checkpoint or comfyui_config.anima_checkpoint,
+            "generate_anima needs a checkpoint: pass checkpoint= or set [ext.comfyui] checkpoint or anima_checkpoint",
+        )
+        clip_name = ok(
+            clip or comfyui_config.anima_clip,
+            "generate_anima needs a CLIP: pass clip= or set [ext.comfyui] anima_clip",
+        )
+        vae_name = ok(
+            vae or comfyui_config.anima_vae,
+            "generate_anima needs a VAE: pass vae= or set [ext.comfyui] anima_vae",
+        )
         template = AnimaGraph.default().with_checkpoint(checkpoint_name).with_clip(clip_name).with_vae(vae_name)
         return self._apply_common(template, checkpoint=checkpoint_name, loras=loras)
 
@@ -84,8 +85,8 @@ class ComfyUIGraphs:
     ) -> _Prompted:
         """Copy *template* and apply every knob; returns the graph to queue."""
         graph = self._prompted_copy(template, prompt)
-        size_mp = first_available((kwargs.get("mp"), comfyui_config.mp), raise_exception=False)
-        size_prop = first_available((kwargs.get("prop"), comfyui_config.prop), raise_exception=False)
+        kwargs = fallback_kwargs(kwargs, mp=comfyui_config.mp, prop=comfyui_config.prop)
+        size_mp, size_prop = kwargs.get("mp"), kwargs.get("prop")
         if size_mp is not None or size_prop is not None:
             base = (graph.latent.inputs.width, graph.latent.inputs.height)
             width, height = resolve_canvas(mp=size_mp, prop=size_prop, base=base, scale=template.output_scale())
