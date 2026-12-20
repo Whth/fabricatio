@@ -23,25 +23,25 @@ class ComfyUIConfig(BaseModel):
     mp: float | None = None
     """Default megapixel budget of the finished image (``1.0`` = 1,000,000 pixels).
 
-    Resolves every generation's canvas from this budget and :attr:`prop`;
+    Resolves every generation’s canvas from this budget and :attr:`prop`;
     the two-pass template sizes its base canvas so the upscaled output
     lands at the budget.  A per-call ``mp=`` / ``prop=`` knob takes
-    precedence.  ``None`` keeps the active template's built-in canvas
+    precedence.  ``None`` keeps the active template’s built-in canvas
     (768x512 for the two-pass template, 1344x1024 for the anima preset).
     """
 
     prop: Prop | None = None
     """Default aspect-ratio preset applied to every generation.
 
-    TOML takes enum member names like ``"prop_16_9"`` (the member values).
+    TOML takes enum member names like ``“prop_16_9”`` (the member values).
     Pairs with :attr:`mp`; a per-call ``prop=`` knob takes precedence.
-    ``None`` keeps the active template's canvas ratio.
+    ``None`` keeps the active template’s canvas ratio.
     """
 
     checkpoint: str | None = None
     """Default checkpoint filename on the server.
 
-    Overrides the template's checkpoint — the bundled default or the
+    Overrides the template’s checkpoint — the bundled default or the
     anima placeholder — for every generation; a per-call ``checkpoint=``
     knob takes precedence.
     """
@@ -49,7 +49,7 @@ class ComfyUIConfig(BaseModel):
     anima_checkpoint: str | None = None
     """Default checkpoint filename for :meth:`ComfyUIClientBase.generate_anima`.
 
-    The anima template's model filenames are placeholders in source;
+    The anima template’s model filenames are placeholders in source;
     this key (and ``anima_clip`` / ``anima_vae``) supplies the real
     server-side filenames.  Generation fails loudly while unset.
     """
@@ -97,4 +97,3 @@ class ComfyUIConfig(BaseModel):
 
 
 comfyui_config = CONFIG.load("comfyui", ComfyUIConfig)
-"""Singleton ComfyUI config loaded from fabricatio config chain."""

@@ -1,16 +1,10 @@
-"""Node classes of the bundled txt2img templates.
+"""Node classes of the bundled txt2img templates."""
 
-Shared building blocks (checkpoint loader, latent canvas, prompt encodes,
-VAE decode/encode, preview, upscale, samplers) plus the single-pass
-variants of the low-res template.  The img2img and ControlNet node
-classes live in their own modules.
-"""
+from typing import ClassVar, Literal
 
-from typing import Literal, Self
+from pydantic import Field
 
-from pydantic import ConfigDict, Field
-
-from fabricatio_comfyui.models.graph.nodes import NodeInputs, NodeMeta, NodeRef, WireNode
+from fabricatio_comfyui.models.graph.nodes import NodeInputs, NodeRef, WireNode
 
 
 class CheckpointLoaderInputs(NodeInputs):
@@ -22,16 +16,9 @@ class CheckpointLoaderInputs(NodeInputs):
 class CheckpointLoaderNode(WireNode):
     """``CheckpointLoaderSimple`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["CheckpointLoaderSimple"] = "CheckpointLoaderSimple"
+    node_title: ClassVar[str] = "Load Checkpoint"
     inputs: CheckpointLoaderInputs = Field(default_factory=CheckpointLoaderInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template loader node."""
-        return cls(meta=NodeMeta(title="Load Checkpoint"))
 
 
 class EmptyLatentInputs(NodeInputs):
@@ -45,16 +32,9 @@ class EmptyLatentInputs(NodeInputs):
 class EmptyLatentNode(WireNode):
     """``EmptyLatentImage`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["EmptyLatentImage"] = "EmptyLatentImage"
+    node_title: ClassVar[str] = "Empty Latent Image"
     inputs: EmptyLatentInputs = Field(default_factory=EmptyLatentInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template latent node."""
-        return cls(meta=NodeMeta(title="Empty Latent Image"))
 
 
 class CLIPEncodeInputs(NodeInputs):
@@ -67,36 +47,21 @@ class CLIPEncodeInputs(NodeInputs):
 class PositivePromptInputs(CLIPEncodeInputs):
     """Positive prompt of the bundled template."""
 
-    text: str = (
-        "best quality,masterpiece,4k,highres,1girl, selfie, holding phone, bedroom, "
-        "morning sunlight, messy bed, pillows, white sheets, pajamas, pink hair, "
-        "blunt bangs, waist-length twin tails, violet eyes,"
-    )
+    text: str = "best quality,masterpiece,4k,highres,1girl, selfie, holding phone, bedroom, morning sunlight, messy bed, pillows, white sheets, pajamas, pink hair, blunt bangs, waist-length twin tails, violet eyes,"
 
 
 class NegativePromptInputs(CLIPEncodeInputs):
     """Negative prompt of the bundled template."""
 
-    text: str = (
-        "worst,lowres,low quality,mulform,sketch,texts,censor,terrible quality,"
-        "garbage,multiple arms,multiple legs,multiple fingers, low quality, "
-        "jpeg artifacts, out of frame, watermark, signature,blurry,texts"
-    )
+    text: str = "worst,lowres,low quality,mulform,sketch,texts,censor,terrible quality,garbage,multiple arms,multiple legs,multiple fingers, low quality, jpeg artifacts, out of frame, watermark, signature,blurry,texts"
 
 
 class CLIPEncodeNode(WireNode):
     """``CLIPTextEncode`` node — used for both prompt encodes."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["CLIPTextEncode"] = "CLIPTextEncode"
+    node_title: ClassVar[str] = "CLIP Text Encode (Prompt)"
     inputs: CLIPEncodeInputs = Field(default_factory=CLIPEncodeInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template prompt-encode node."""
-        return cls(meta=NodeMeta(title="CLIP Text Encode (Prompt)"))
 
 
 class PositivePromptNode(CLIPEncodeNode):
@@ -121,21 +86,12 @@ class VAEDecodeInputs(NodeInputs):
 class VAEDecodeNode(WireNode):
     """``VAEDecode`` node — base pass and refine pass."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["VAEDecode"] = "VAEDecode"
+    node_title: ClassVar[str] = "VAE Decode"
     inputs: VAEDecodeInputs = Field(default_factory=VAEDecodeInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template decode node fed from the base sampler."""
-        return cls(meta=NodeMeta(title="VAE Decode"))
 
 
 class _RefineDecodeInputs(VAEDecodeInputs):
-    """Refine-pass decode source of the bundled template."""
-
     samples: NodeRef = Field(default_factory=lambda: NodeRef.first("sampler_refine"))
 
 
@@ -155,16 +111,9 @@ class VAEEncodeInputs(NodeInputs):
 class VAEEncodeNode(WireNode):
     """``VAEEncode`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["VAEEncode"] = "VAEEncode"
+    node_title: ClassVar[str] = "VAE Encode"
     inputs: VAEEncodeInputs = Field(default_factory=VAEEncodeInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template re-encode node."""
-        return cls(meta=NodeMeta(title="VAE Encode"))
 
 
 class PreviewImageInputs(NodeInputs):
@@ -176,16 +125,9 @@ class PreviewImageInputs(NodeInputs):
 class PreviewImageNode(WireNode):
     """``PreviewImage`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["PreviewImage"] = "PreviewImage"
+    node_title: ClassVar[str] = "Preview Image"
     inputs: PreviewImageInputs = Field(default_factory=PreviewImageInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template preview node."""
-        return cls(meta=NodeMeta(title="Preview Image"))
 
 
 class ImageScaleByInputs(NodeInputs):
@@ -199,16 +141,9 @@ class ImageScaleByInputs(NodeInputs):
 class ImageScaleByNode(WireNode):
     """``ImageScaleBy`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["ImageScaleBy"] = "ImageScaleBy"
+    node_title: ClassVar[str] = "Upscale Image By"
     inputs: ImageScaleByInputs = Field(default_factory=ImageScaleByInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template upscale node."""
-        return cls(meta=NodeMeta(title="Upscale Image By"))
 
 
 class SamplerInputs(NodeInputs):
@@ -242,16 +177,9 @@ class RefineSamplerInputs(SamplerInputs):
 class KSamplerAdvancedNode(WireNode):
     """``KSamplerAdvanced`` node — the base pass."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["KSamplerAdvanced"] = "KSamplerAdvanced"
+    node_title: ClassVar[str] = "KSampler (Advanced)"
     inputs: SamplerInputs = Field(default_factory=SamplerInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template base-pass sampler node."""
-        return cls(meta=NodeMeta(title="KSampler (Advanced)"))
 
 
 class RefineSamplerNode(KSamplerAdvancedNode):
@@ -262,8 +190,6 @@ class RefineSamplerNode(KSamplerAdvancedNode):
 
 class SimpleDecodeInputs(VAEDecodeInputs):
     """Decode source of the single-pass template."""
-
-    samples: NodeRef = Field(default_factory=lambda: NodeRef.first("sampler_base"))
 
 
 class SimpleDecodeNode(VAEDecodeNode):
@@ -286,8 +212,6 @@ class SimplePreviewNode(PreviewImageNode):
 
 class SimpleSamplerInputs(SamplerInputs):
     """Sole sampler schedule of the single-pass template."""
-
-    end_at_step: int = 999
 
 
 class SimpleSamplerNode(KSamplerAdvancedNode):

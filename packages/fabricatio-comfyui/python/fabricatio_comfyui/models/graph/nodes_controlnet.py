@@ -1,15 +1,10 @@
-"""ControlNet branch node classes of the bundled graphs.
+"""ControlNet branch node classes of the bundled graphs."""
 
-The branch is ``ControlNetLoader`` (model) + a ControlNet ``LoadImage``
-node (reference image) + ``ControlNetApplyAdvanced``, which rewrites the
-positive and negative conditioning every sampler consumes.
-"""
+from typing import ClassVar, Literal
 
-from typing import Literal, Self
+from pydantic import Field
 
-from pydantic import ConfigDict, Field
-
-from fabricatio_comfyui.models.graph.nodes import NodeInputs, NodeMeta, NodeRef, WireNode
+from fabricatio_comfyui.models.graph.nodes import NodeInputs, NodeRef, WireNode
 
 
 class ControlNetLoaderInputs(NodeInputs):
@@ -22,16 +17,9 @@ class ControlNetLoaderInputs(NodeInputs):
 class ControlNetLoaderNode(WireNode):
     """``ControlNetLoader`` node."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["ControlNetLoader"] = "ControlNetLoader"
+    node_title: ClassVar[str] = "Load ControlNet Model"
     inputs: ControlNetLoaderInputs = Field(default_factory=ControlNetLoaderInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template ControlNet loader node."""
-        return cls(meta=NodeMeta(title="Load ControlNet Model"))
 
 
 class ControlNetApplyAdvancedInputs(NodeInputs):
@@ -65,16 +53,9 @@ class ControlNetApplyAdvancedInputs(NodeInputs):
 class ControlNetApplyAdvancedNode(WireNode):
     """``ControlNetApplyAdvanced`` node — outputs positive (0) and negative (1) conditioning."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
-
     class_type: Literal["ControlNetApplyAdvanced"] = "ControlNetApplyAdvanced"
+    node_title: ClassVar[str] = "Apply ControlNet"
     inputs: ControlNetApplyAdvancedInputs = Field(default_factory=ControlNetApplyAdvancedInputs)
-    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
-
-    @classmethod
-    def default(cls) -> Self:
-        """Template ControlNet apply node."""
-        return cls(meta=NodeMeta(title="Apply ControlNet"))
 
     @classmethod
     def conditioning_refs(cls, node_id: str) -> tuple[NodeRef, NodeRef]:

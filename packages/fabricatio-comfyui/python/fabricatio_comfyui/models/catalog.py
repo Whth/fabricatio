@@ -1,14 +1,4 @@
-"""User-configured LoRA catalog with LLM-driven selection.
-
-The catalog is the manual-config side: the user declares each LoRA once —
-server-side filename, recommended strength, what it does, and the trigger
-words that activate it — via ``[comfyui.loras]`` in the fabricatio config
-chain (or programmatically).  The proposal side (:class:`LoraSelection`)
-is what the LLM fills in: given the catalog brief, it picks entries by
-name.  Resolution (:meth:`LoraCatalog.resolve`) validates the pick
-loudly — an unknown name is a ``ValueError``, never a silently skipped
-LoRA — and falls each strength back to the entry's recommendation.
-"""
+"""User-configured LoRA catalog with LLM-driven selection."""
 
 from fabricatio_core.models.generic import ProposedAble
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,9 +12,8 @@ class LoraEntry(BaseModel):
     """A user-declared LoRA available on the ComfyUI server."""
 
     model_config = ConfigDict(frozen=True)
-
     lora_name: str
-    """LoRA filename on the server (e.g. ``"anime-detail.safetensors"``)."""
+    """LoRA filename on the server (e.g. ``“anime-detail.safetensors”``)."""
 
     strength: float = Field(default=0.8, ge=-1.0, le=2.0)
     """Recommended strength for both the model and CLIP branches."""
@@ -36,7 +25,7 @@ class LoraEntry(BaseModel):
     """Comma-separated trigger keywords to append to the prompt when this LoRA is used."""
 
     def augmented_prompt(self, prompt: str) -> str:
-        """Return *prompt* with this entry's trigger words appended (no-op when unset)."""
+        """Return *prompt* with this entry’s trigger words appended (no-op when unset)."""  # noqa: RUF002
         if not self.trigger_words:
             return prompt
         return f"{prompt}, {self.trigger_words}"
@@ -68,18 +57,12 @@ class LoraCatalog(BaseModel):
         return "\n".join(lines)
 
     def resolve(self, picks: list["LoraPick"]) -> list[LoraSpec]:
-        """Validate *picks* against the catalog and return wired :class:`LoraSpec` list.
+        """Validate *picks* against the catalog and return wired :class:`LoraSpec` list."""
+        return [LoraSpec(lora_name=p.lora_name, strength=self._strength(p)) for p in picks]
 
-        Strengths fall back to each entry's recommendation; unknown names
-        and out-of-range strengths fail loudly.
-        """
-        return [
-            LoraSpec(
-                lora_name=p.lora_name,
-                strength=p.strength if p.strength is not None else self.entry(p.lora_name).strength,
-            )
-            for p in picks
-        ]
+    def _strength(self, pick: "LoraPick") -> float:
+        """Return the strength to apply for *pick*."""
+        return pick.strength if pick.strength is not None else self.entry(pick.lora_name).strength
 
     def augment(self, prompt: str, loras: list[LoraSpec]) -> str:
         """Append the trigger words of every used entry to *prompt*."""
@@ -95,16 +78,11 @@ class LoraPick(BaseModel):
     """Exact ``lora_name`` copied from the catalog brief — never invented."""
 
     strength: float | None = Field(default=None, ge=-1.0, le=2.0)
-    """Chosen strength; ``None`` uses the entry's recommended strength."""
+    """Chosen strength; ``None`` uses the entry’s recommended strength."""
 
 
 class LoraSelection(ProposedAble):
-    """LoRA selection proposal — the target of :meth:`fabricatio_core.capabilities.propose.Propose.propose`.
-
-    Feed :meth:`LoraCatalog.brief` plus the image description to the LLM;
-    it returns the entries that fit the subject.  An empty ``picks`` list
-    means "no LoRA needed" and is a valid answer.
-    """
+    """LoRA selection proposal — the target of :meth:`fabricatio_core.capabilities.propose.Propose.propose`."""
 
     picks: list[LoraPick] = Field(default_factory=list)
     """Chosen LoRAs in application order (the chain order on the server)."""

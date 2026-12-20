@@ -1,12 +1,4 @@
-"""ControlNet request specification for the bundled ComfyUI workflows.
-
-``ControlNetSpec`` is the shared, transport-neutral description of one
-ControlNet pass: the server-side model filename, reference image, and the
-strength/percent window handed to ComfyUI's ``ControlNetApplyAdvanced``
-node.  Every field is optional so the same spec can drive partial patches
-(e.g. only changing strength) as well as the bundled graphs' full
-ControlNet insertion.
-"""
+"""ControlNet request specification for the bundled ComfyUI workflows."""
 
 from pathlib import Path
 from typing import Self
@@ -42,7 +34,6 @@ class ControlNetSpec(BaseModel):
 
     @model_validator(mode="after")
     def _validate_percent_order(self) -> Self:
-        """Reject a control window whose start lies after its end."""
         if self.start_percent is not None and self.end_percent is not None and self.start_percent > self.end_percent:
             raise ValueError(f"start_percent ({self.start_percent}) must not exceed end_percent ({self.end_percent})")
         return self
@@ -50,10 +41,4 @@ class ControlNetSpec(BaseModel):
     @property
     def is_empty(self) -> bool:
         """Whether no ControlNet field is set."""
-        return (
-            self.model is None
-            and self.image is None
-            and self.strength is None
-            and self.start_percent is None
-            and self.end_percent is None
-        )
+        return all(v is None for v in (self.model, self.image, self.strength, self.start_percent, self.end_percent))

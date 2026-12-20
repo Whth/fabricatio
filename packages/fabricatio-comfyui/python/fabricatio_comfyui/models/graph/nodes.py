@@ -1,38 +1,30 @@
-"""Wire primitives shared by every bundled graph node.
-
-``NodeRef``/``NodeMeta`` model ComfyUI's link and ``_meta`` shapes,
-``RewireField`` names the graph-template fields a LoRA chain can touch,
-``InputLink`` names the input links it can repoint, ``WireNode`` is the
-wire-projection base, and ``NodeInputs`` is the strict base for every
-node's input block.
-"""
+"""Wire primitives shared by every bundled graph node."""
+# ruff: noqa: RUF002
 
 from enum import StrEnum, auto
-from typing import Self
+from typing import ClassVar, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 
 class NodeRef(BaseModel):
-    """A typed link to another node's output (``[node_id, output_index]`` in API format)."""
+    """A typed link to another node’s output (``[node_id, output_index]`` in API format)."""
 
     model_config = ConfigDict(frozen=True)
 
     node_id: str
-    """Source node identifier (e.g. ``"4"``)."""
+    """Source node identifier (e.g. ``“4”``)."""
 
     output_index: int = 0
     """Output index on the source node."""
 
     @model_serializer
     def _to_api_tuple(self) -> tuple[str, int]:
-        """Serialize to ComfyUI's ``(node_id, output_index)`` pair form."""
         return self.node_id, self.output_index
 
     @model_validator(mode="before")
     @classmethod
     def _from_api_pair(cls, value: object) -> object:
-        """Accept ComfyUI's positional ``(node_id, output_index)`` pair form."""
         if isinstance(value, (tuple, list)):
             if len(value) == 1:
                 value = (*value, 0)
@@ -43,28 +35,18 @@ class NodeRef(BaseModel):
 
     @classmethod
     def first(cls, node_id: str) -> Self:
-        """Build a link to *node_id*'s first output (index 0)."""
+        """Build a link to *node_id*’s first output (index 0)."""
         return cls(node_id=node_id)
 
     @classmethod
     def second(cls, node_id: str) -> Self:
-        """Build a link to *node_id*'s second output (index 1)."""
+        """Build a link to *node_id*’s second output (index 1)."""
         return cls(node_id=node_id, output_index=1)
 
     @classmethod
     def third(cls, node_id: str) -> Self:
-        """Build a link to *node_id*'s third output (index 2)."""
+        """Build a link to *node_id*’s third output (index 2)."""
         return cls(node_id=node_id, output_index=2)
-
-    @classmethod
-    def fourth(cls, node_id: str) -> Self:
-        """Build a link to *node_id*'s fourth output (index 3)."""
-        return cls(node_id=node_id, output_index=3)
-
-    @classmethod
-    def fifth(cls, node_id: str) -> Self:
-        """Build a link to *node_id*'s fifth output (index 4)."""
-        return cls(node_id=node_id, output_index=4)
 
 
 class NodeMeta(BaseModel):
@@ -76,11 +58,7 @@ class NodeMeta(BaseModel):
 
 
 class RewireField(StrEnum):
-    """Graph-template node fields that a LoRA chain can be wired into.
-
-    Member value equals the member name, which is the graph model's
-    field name and, by extension, the wire node ID.
-    """
+    """Graph-template node fields that a LoRA chain can be wired into."""
 
     sampler = auto()
     sampler_base = auto()
@@ -99,21 +77,31 @@ class InputLink(StrEnum):
 class WireNode(BaseModel):
     """Base for ComfyUI node models — wire projection always emits serialization aliases."""
 
+    model_config = ConfigDict(populate_by_name=True, extra="forbid", validate_assignment=True)
+
+    node_title: ClassVar[str]
+
     inputs: "NodeInputs"
     """Typed input block; subclasses narrow it to their concrete inputs model."""
+
+    meta: NodeMeta = Field(validation_alias="_meta", serialization_alias="_meta")
 
     def dump(self) -> dict[str, object]:
         """Project the node to its ComfyUI API wire mapping, omitting unset inputs."""
         return self.model_dump(by_alias=True, exclude_none=True)
 
+    @classmethod
+    def default(cls) -> Self:
+        """Build a template instance of this node with its fixed ``_meta`` title."""
+        return cls.model_validate({"meta": {"title": cls.node_title}})
+
     def with_input(self, field: InputLink, ref: NodeRef) -> Self:
         """Copy of the node with one ``inputs`` link repointed to *ref*."""
         clone = self.model_copy(deep=True)
-        match field:
-            case InputLink.model:
-                clone.inputs.model = ref
-            case InputLink.clip:
-                clone.inputs.clip = ref
+        if field == InputLink.model:
+            clone.inputs.model = ref
+        else:
+            clone.inputs.clip = ref
         return clone
 
     def with_model(self, ref: NodeRef) -> Self:

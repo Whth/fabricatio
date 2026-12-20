@@ -1,19 +1,7 @@
-"""``GenerateImage`` action — high-level image generation step.
-
-Use as a step inside a :class:`fabricatio_core.WorkFlow`::
-
-    GenerateImageWorkflow = WorkFlow(
-        name="ComfyUI Generate",
-        steps=(
-            GenerateImage(
-                prompt="masterpiece, best quality",
-                download_dir="./outputs",
-            ),
-        ),
-    )
-"""
+"""``GenerateImage`` action — high-level image generation step."""
 
 from pathlib import Path
+from typing import get_type_hints
 
 from fabricatio_core.models.action import Action
 
@@ -23,17 +11,13 @@ from fabricatio_comfyui.models.resolution import Prop
 
 __all__ = ["GenerateImage"]
 
+_GENERATE_KNOBS = frozenset(get_type_hints(GenerateKwargs))
+
 
 class GenerateImage(Action, UseComfyUI):
-    """Generate an image via ComfyUI from typed knobs (no workflow graphs).
-
-    The action parameterises the bundled workflow template with the
-    prompt/size/sampler overrides supplied at construction time.  See
-    :meth:`UseComfyUI.generate_image` for full parameter documentation.
-    """
+    """Generate an image via ComfyUI from typed knobs (no workflow graphs)."""
 
     output_key: str = "comfyui_result"
-
     prompt: str
     """Positive prompt text."""
 
@@ -41,13 +25,13 @@ class GenerateImage(Action, UseComfyUI):
     """Optional negative prompt text."""
 
     prop: Prop | None = None
-    """Aspect-ratio preset (e.g. ``Prop.prop_16_9``); ``None`` keeps the template's canvas ratio."""
+    """Aspect-ratio preset (e.g. ``Prop.prop_16_9``); ``None`` keeps the template’s canvas ratio."""
 
     mp: float | None = None
-    """Megapixel budget of the finished image (``1.0`` = 1,000,000 pixels); ``None`` keeps the template's canvas area."""
+    """Megapixel budget of the finished image (``1.0`` = 1,000,000 pixels); ``None`` keeps the template’s canvas area."""
 
     seed: int | None = None
-    """Sampler seed; ``None`` keeps the bundled template's seed."""
+    """Sampler seed; ``None`` keeps the bundled template’s seed."""
 
     steps: int | None = None
     """Sampler step count."""
@@ -56,7 +40,7 @@ class GenerateImage(Action, UseComfyUI):
     """Classifier-free guidance scale."""
 
     checkpoint: str | None = None
-    """Checkpoint filename on the server; falls back to config, then the bundled template's checkpoint."""
+    """Checkpoint filename on the server; falls back to config, then the bundled template’s checkpoint."""
 
     download_dir: str | Path | None = None
     """Output directory; resolves per-call → scoped config → :data:`comfyui_config.download_dir`.
@@ -67,19 +51,10 @@ class GenerateImage(Action, UseComfyUI):
     timeout: float | None = None
     """Maximum seconds to wait for completion; ``None`` falls back to :data:`comfyui_config.timeout`."""
 
+    def _kwargs(self, **extra: object) -> GenerateKwargs:
+        """Build the shared generation kwargs; *extra* adds or overrides knobs."""
+        knobs = {name: value for name, value in dict(self).items() if name in _GENERATE_KNOBS}
+        return GenerateKwargs(**knobs | extra)
+
     async def _execute(self, **_cxt: object) -> Path | None:
-        """Run :meth:`UseComfyUI.generate_image` with this action's fields."""
-        return await self.generate_image(
-            prompt=self.prompt,
-            download_dir=self.download_dir,
-            **GenerateKwargs(
-                negative_prompt=self.negative_prompt,
-                prop=self.prop,
-                mp=self.mp,
-                seed=self.seed,
-                steps=self.steps,
-                cfg=self.cfg,
-                checkpoint=self.checkpoint,
-                timeout=self.timeout,
-            ),
-        )
+        return await self.generate_image(prompt=self.prompt, download_dir=self.download_dir, **self._kwargs())
