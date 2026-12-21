@@ -1,0 +1,18 @@
+----- Start of the Existing Criteria -----
+{{existing}}
+----- End of the Existing Criteria -----
+
+----- Start of the Candidate Criterion -----
+{{candidate}}
+----- End of the Candidate Criterion -----
+
+# Task
+Decide whether the candidate criterion states the same requirement as one of the existing criteria above.
+
+# Requirements
+- Only the *same* requirement counts: a merely related, overlapping, narrower, or broader criterion is not a duplicate.
+- The reply is a single JSON object and nothing else.
+- `duplicate_of` is the 1-based index (from the numbered existing criteria list) of the existing criterion the candidate restates, or 0 when the candidate states a new requirement.
+
+# Output
+{"duplicate_of": N}

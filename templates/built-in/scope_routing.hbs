@@ -1,0 +1,21 @@
+{{#if parent_title}}----- Start of the Parent Objective -----
+{{parent_title}}: {{parent_description}}
+----- End of the Parent Objective -----
+{{/if}}
+----- Start of the Existing Scopes -----
+{{scopes}}
+----- End of the Existing Scopes -----
+
+----- Start of the Candidate Criterion -----
+{{candidate}}
+----- End of the Candidate Criterion -----
+
+# Task
+Decide which existing scope the candidate criterion belongs to. A scope is a domain aspect of the parent objective; the candidate belongs to the scope whose aspect it refines.
+
+# Requirements
+- The reply is a single JSON object and nothing else.
+- `scope` is the 1-based index (from the numbered scopes list) of the chosen scope, or 0 when none of the scopes fits the candidate (it concerns a different aspect).
+
+# Output
+{"scope": N}

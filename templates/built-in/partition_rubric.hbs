@@ -1,0 +1,17 @@
+----- Start of the Children -----
+{{children}}
+----- End of the Children -----
+
+# Task
+Partition every listed child criterion into shared-scope groups. A scope is a domain aspect of the objective: the criteria of one group all refine the same aspect, and criteria of unrelated aspects never share a group.
+
+# Requirements
+- At most {{max_groups}} groups.
+- At least 2 groups.
+- Every child is used exactly once: the indices cover every number from 1 to the last numbered child, with no repeats and none missing.
+- No empty group.
+- A group contains only criteria sharing one scope; do not mix unrelated criteria into one group.
+- The reply is a single JSON array and nothing else.
+
+# Output
+An array of {"indices": [...]} objects, one per group, each listing its members' 1-based indices.

@@ -1,29 +1,28 @@
 ----- Start of the Question -----
 {{question}}
 ----- End of the Question -----
-{{#if good_answer}}----- Start of the Good Answer -----
+----- Start of the Ordinary Answer -----
+{{ordinary_answer}}
+----- End of the Ordinary Answer -----
+----- Start of the Ground Truth Answer -----
 {{good_answer}}
------ End of the Good Answer -----
-{{/if}}
-{{#if bad_answer}}----- Start of the Bad Answer -----
-{{bad_answer}}
------ End of the Bad Answer -----
-{{/if}}
+----- End of the Ground Truth Answer -----
 {{#if parent_title}}----- Start of the Parent Criterion -----
 {{parent_title}}: {{parent_description}}
 ----- End of the Parent Criterion -----
 {{/if}}
 
 # Task
-You are a rubric critic. Study the Question and the given answers, then propose atomic rubric criteria that separate a good answer from a bad one.
+Compare the Ordinary Answer with the Ground Truth Answer in light of the Question, then propose atomic rubric criteria that capture what the Ground Truth Answer does that the Ordinary Answer does not.
 
 # Requirements for every criterion
 - Atomic: each criterion checks exactly one requirement; never bundle two checks into one.
 - Binary-judgeable: phrase each criterion as a testable statement (e.g. "States that ...") that a judge can answer yes/no about without opinion.
-- Grounded: derive each criterion from the Question and the given answers; the Good Answer must satisfy it and the Bad Answer must fail it.
+- Grounded: derive each criterion from the difference between the two answers; the Ground Truth Answer must satisfy it and the Ordinary Answer must fail it.
 {{#if parent_title}}- Sub-scope: the Parent Criterion above is the base; each proposed criterion sharpens exactly one sub-area of it and never introduces a different objective.
 {{/if}}- Concrete: no vague wording ("good", "clear", "appropriate", "well-written") without an observable referent.
+- Anonymous: refer to characters by generic role descriptions ("the girl", "the man", "the narrator"), never by proper names from the text; a criterion that only makes sense with this story's names is too specific.
 - Language: write every criterion in the same language as the Question ("{{lang question}}").
 
 # Output
-Propose as many criteria as the examples justify; each must be independently judgeable.
+Propose as many criteria as the difference between the two answers justifies; each must be independently judgeable.

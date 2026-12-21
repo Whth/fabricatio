@@ -9,8 +9,12 @@ from fabricatio_rule.models.rule import CheckResult, RubricExample, RuleNode, Ru
 
 async def test_build_rule_tree_action_builds_from_examples() -> None:
     """The action extracts a tree from its configured examples."""
-    setup_dummy_responses('[{"title": "Claim", "description": "States the claim."}]')
-    setup_dummy_evaluations(EvaluationResponse.judged(0.9), EvaluationResponse.judged(0.1))
+    setup_dummy_responses(
+        "ordinary answer",
+        '[{"title": "Claim", "description": "States the claim."}]',
+        "regenerated answer",
+    )
+    setup_dummy_evaluations(EvaluationResponse.judged(0.9))
     action = BuildRuleTree(
         tree_name="built",
         examples=[RubricExample(question="Q", good_answer="g", bad_answer="b")],
@@ -31,13 +35,13 @@ async def test_build_rule_tree_action_builds_from_examples() -> None:
 
 async def test_check_rule_tree_action_checks_configured_answer() -> None:
     """The action checks its configured answer against its configured tree."""
-    setup_dummy_evaluations(EvaluationResponse.judged(0.1))
+    setup_dummy_responses('{"node_satisfied": false, "violated_children": []}')
     action = CheckRuleTree(
         tree=RuleTree(name="t", root=RuleNode(title="r", description="d", weight=1.0)),
         answer="text",
-        evaluation_send_to=DUMMY_EVALUATION_GROUP,
-        evaluation_no_cache=True,
-        evaluation_no_store=True,
+        llm_send_to=DUMMY_LLM_GROUP,
+        llm_no_cache=True,
+        llm_no_store=True,
     )
 
     result = await action._execute()
@@ -48,14 +52,14 @@ async def test_check_rule_tree_action_checks_configured_answer() -> None:
 
 async def test_check_rule_tree_action_reads_context_keys() -> None:
     """The action reads the tree and the answer from the context keys it was configured with."""
-    setup_dummy_evaluations(EvaluationResponse.judged(0.9))
+    setup_dummy_responses('{"node_satisfied": true, "violated_children": []}')
     tree = RuleTree(name="t", root=RuleNode(title="r", description="d", weight=1.0))
     action = CheckRuleTree(
         tree_key="tree_in_cxt",
         answer_key="answer_in_cxt",
-        evaluation_send_to=DUMMY_EVALUATION_GROUP,
-        evaluation_no_cache=True,
-        evaluation_no_store=True,
+        llm_send_to=DUMMY_LLM_GROUP,
+        llm_no_cache=True,
+        llm_no_store=True,
     )
 
     result = await action._execute(tree_in_cxt=tree, answer_in_cxt="answer")

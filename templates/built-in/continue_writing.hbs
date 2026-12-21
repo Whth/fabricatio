@@ -1,0 +1,18 @@
+{{#if brief}}----- Start of the Writing Prompt -----
+{{brief}}
+----- End of the Writing Prompt -----
+{{/if}}
+{{#if prefix}}----- Start of the Preceding Text -----
+{{prefix}}
+----- End of the Preceding Text -----
+{{/if}}
+
+# Task
+{{#if prefix}}Continue the preceding text from where it stops: write the next paragraph.{{else}}{{#if brief}}Start the text described by the Writing Prompt above: write its opening paragraph.{{else}}Write a single paragraph on a topic of your choice.{{/if}}{{/if}}
+
+# Requirements
+{{#if prefix}}- Write only the next paragraph; do not repeat, summarize, or restate the preceding text.
+{{else}}- Write a single paragraph and stop there.
+{{/if}}{{#if prefix}}- Match the voice, style, structure, and level of detail of the preceding text.
+{{/if}}{{#if brief}}- Serve the Writing Prompt above: the next paragraph must carry the text toward what that prompt asks for.
+{{/if}}- Write in the same language as the {{#if prefix}}preceding text{{else}}{{#if brief}}Writing Prompt{{else}}task above{{/if}}{{/if}}.

@@ -88,6 +88,38 @@ class RubricGroup(SketchedAble):
     """The shared scope the grouped children all refine."""
 
 
+class RubricPartitionGroup(SketchedAble):
+    """One scope group in a proposed partition of an overflowing node's children."""
+
+    indices: list[int]
+    """1-based indices into the children list, in the order the children were given."""
+
+
+class RubricPartition(JSONList[RubricPartitionGroup]):
+    """A proposed partition of a node's overflowing children into shared-scope groups."""
+
+
+class RubricEquivalence(SketchedAble):
+    """The equivalence verdict for one candidate criterion."""
+
+    duplicate_of: int = 0
+    """1-based index of the existing criterion the candidate restates; 0 when it is new."""
+
+
+class RubricScopeChoice(SketchedAble):
+    """Which existing scope child a candidate criterion belongs to."""
+
+    scope: int = 0
+    """1-based index into the scope children offered, or 0 when none of them fits."""
+
+
+class ArticlePrompt(SketchedAble):
+    """The compressed writing prompt inferred from a whole article."""
+
+    prompt: str = ""
+    """The concise prompt (assignment / brief) the article answers, used as the head of its pairs."""
+
+
 class RuleTree(Base):
     """A weighted hierarchical rule tree rooted at a weight-1.0 node."""
 
@@ -101,7 +133,7 @@ class RuleTree(Base):
     """The tree root; its weight must be 1.0."""
 
     node_size: int = Field(default=4, ge=2)
-    """Maximum number of children a node may hold before it splits downward; at least two."""
+    """Maximum number of children a node may hold before it splits; at least two."""
 
     @model_validator(mode="after")
     def _check_root_weight(self) -> Self:

@@ -31,7 +31,7 @@ class DualJudgeRole(LlmJudgeRole):
 
 
 class LlmExtractionRole(RubricExtraction):
-    """An extraction role whose critic gate can only use the LLM judge."""
+    """An extraction role whose convergence judge can only use the LLM judge."""
 
     llm_send_to: str | None = DUMMY_LLM_GROUP
     llm_no_cache: bool | None = True
@@ -122,13 +122,14 @@ async def test_unknown_backend_is_rejected(monkeypatch: pytest.MonkeyPatch) -> N
         await LlmJudgeRole().judge_verdict("the state", "Does the state satisfy?")
 
 
-async def test_extraction_critic_gate_runs_on_the_llm_judge() -> None:
-    """Without an evaluation group, RubricExtraction gates candidates through `ajudge`."""
+async def test_extraction_convergence_runs_on_the_llm_judge() -> None:
+    """Without an evaluation group, RubricExtraction judges convergence through `ajudge`."""
     role = LlmExtractionRole()
     setup_dummy_responses(
+        "ordinary answer",
         '[{"title": "States the claim", "description": "States the correlation between X and Y."}]',
-        code_block("true", "json"),  # the good answer satisfies the criterion
-        code_block("false", "json"),  # the bad answer fails it
+        "regenerated answer",
+        code_block("true", "json"),  # the convergence judge accepts the regenerated answer
     )
     example = RubricExample(
         question="Does the summary state the article's main claim?",

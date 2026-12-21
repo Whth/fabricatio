@@ -2,7 +2,7 @@
 
 import pytest
 from fabricatio_rule.config import RuleConfig, rule_config
-from fabricatio_rule.models.rule import CheckResult, RubricExample, RuleNode, RuleTree
+from fabricatio_rule.models.rule import CheckResult, RubricEquivalence, RubricExample, RuleNode, RuleTree
 
 
 def _leaf(title: str, weight: float) -> RuleNode:
@@ -82,16 +82,29 @@ class TestCheckResult:
         assert result.violated[0].title == "a"
 
 
+class TestRubricEquivalence:
+    """Tests for the RubricEquivalence model."""
+
+    def test_defaults_to_a_new_criterion(self) -> None:
+        """A verdict without an explicit index marks the candidate as a new criterion."""
+        assert RubricEquivalence().duplicate_of == 0
+
+
 class TestRuleConfig:
     """Tests for the package configuration."""
 
     def test_defaults(self) -> None:
         """Every configuration field keeps its documented default."""
         cfg = RuleConfig()
-        assert cfg.rubric_extraction_template == "built-in/rubric_extraction"
-        assert cfg.rubric_revision_template == "built-in/rubric_revision"
+        assert cfg.rubric_baseline_answer_template == "built-in/rubric_baseline_answer"
+        assert cfg.rubric_criteria_from_diff_template == "built-in/rubric_criteria_from_diff"
+        assert cfg.rubric_answer_with_criteria_template == "built-in/rubric_answer_with_criteria"
+        assert cfg.rubric_criteria_update_template == "built-in/rubric_criteria_update"
         assert cfg.child_rubric_template == "built-in/child_rubric"
         assert cfg.group_rubric_template == "built-in/group_rubric"
+        assert cfg.dedupe_rubric_template == "built-in/dedupe_rubric"
+        assert cfg.partition_rubric_template == "built-in/partition_rubric"
+        assert cfg.scope_routing_template == "built-in/scope_routing"
         assert cfg.censor_correction_template == "built-in/censor_correction"
         assert cfg.node_size == 4
         assert cfg.max_extraction_rounds == 3

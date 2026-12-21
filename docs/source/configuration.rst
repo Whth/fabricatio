@@ -1331,14 +1331,22 @@ fabricatio-rule
      - Type
      - Default
      - For
-   * - ``rubric_extraction_template``
+   * - ``rubric_baseline_answer_template``
      - string
-     - ``built-in/rubric_extraction``
-     - propose rubric criteria from an example pair
-   * - ``rubric_revision_template``
+     - ``built-in/rubric_baseline_answer``
+     - draw the ordinary baseline answer for an example pair
+   * - ``rubric_criteria_from_diff_template``
      - string
-     - ``built-in/rubric_revision``
-     - re-prompt after a fully rejected round
+     - ``built-in/rubric_criteria_from_diff``
+     - propose criteria from the diff against the ground truth
+   * - ``rubric_answer_with_criteria_template``
+     - string
+     - ``built-in/rubric_answer_with_criteria``
+     - re-answer under the current criteria
+   * - ``rubric_criteria_update_template``
+     - string
+     - ``built-in/rubric_criteria_update``
+     - revise criteria after a short answer
    * - ``child_rubric_template``
      - string
      - ``built-in/child_rubric``
@@ -1358,7 +1366,7 @@ fabricatio-rule
    * - ``max_extraction_rounds``
      - int
      - ``3``
-     - propose-evaluate-revise rounds per example
+     - refine rounds per example
 
 fabricatio-sandbox
 ^^^^^^^^^^^^^^^^^^
